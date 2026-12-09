@@ -15,6 +15,7 @@ use opit_core::pipeline::TranscriptStatus;
 
 use super::*;
 use crate::controller::{HistorySink, channel};
+use crate::history_service::HistoryService;
 use crate::platform::MicError;
 use crate::platform::fake::*;
 
@@ -33,6 +34,21 @@ fn fixture() -> Fixture {
     fixture_with(tempfile::tempdir().unwrap(), Vec::new())
 }
 
+#[test]
+fn missing_saved_ask_directory_does_not_prevent_unrelated_changes() {
+    let f = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = f.core.config();
+    config.ask.working_dir = directory.path().to_str().unwrap().into();
+    f.core.save_config(config).unwrap();
+    directory.close().unwrap();
+    let mut config = f.core.config();
+    config.history.enabled = !config.history.enabled;
+    assert_eq!(f.core.save_config(config.clone()).unwrap().history.enabled, config.history.enabled);
+    config.ask.working_dir = "relative/missing".into();
+    assert_eq!(f.core.save_config(config).unwrap_err().code, "invalid_input");
+}
+
 fn learning_pair(heard: &str, corrected: &str) -> TermChange {
     TermChange { heard: heard.into(), corrected: corrected.into() }
 }
@@ -42,8 +58,7 @@ fn learning_history(core: &AppCore, text: &str) -> i64 {
 }
 
 fn learning_history_in_mode(core: &AppCore, text: &str, mode: &str) -> i64 {
-    core.history
-        .as_ref()
+    core.history()
         .unwrap()
         .store()
         .insert(&NewDictation {
@@ -88,12 +103,12 @@ fn learning_history_edits_non_dictation_modes_without_offering_suggestions() {
     let f = fixture();
     for mode in ["translate", "edit", "ask", "unknown"] {
         let id = learning_history_in_mode(&f.core, "use zeta wrong today", mode);
-        let mut expected = f.core.history.as_ref().unwrap().store().get(id).unwrap().unwrap();
+        let mut expected = f.core.history().unwrap().store().get(id).unwrap().unwrap();
         expected.text = "use ZetaSuite today".into();
         let updated = f.core.history_update_text(id, &expected.text).unwrap();
         assert!(updated.suggestions.is_empty(), "mode: {mode}");
         assert_eq!(updated.dictation, expected);
-        assert_eq!(f.core.history.as_ref().unwrap().store().get(id).unwrap().unwrap(), expected);
+        assert_eq!(f.core.history().unwrap().store().get(id).unwrap().unwrap(), expected);
     }
     // Unrelated learning preferences must not prevent editing other modes.
     std::fs::create_dir_all(&f.core.paths.root).unwrap();
@@ -213,7 +228,7 @@ fn learning_validates_inputs_and_conflicts_without_disclosing_text() {
     assert_eq!(error.code, "invalid_input");
     assert!(!error.message.contains("Private") && !error.message.contains("privateheard"));
     assert_eq!(f.core.user_rules_yaml().unwrap(), before);
-    let store = f.core.history.as_ref().unwrap().store();
+    let store = f.core.history().unwrap().store();
     let failed_id = store
         .insert(&NewDictation {
             status: TranscriptStatus::Failed,
@@ -396,7 +411,8 @@ fn fixture_with(dir: tempfile::TempDir, notices: Vec<StartupNotice>) -> Fixture 
         overlay: overlay.clone(),
         autostart: autostart.clone(),
     };
-    let core = AppCore::new(paths, settings, channel().0, Some(history), platform, None, None, notices);
+    let core =
+        AppCore::new(paths, settings, channel().0, HistoryAccess::ready(Some(history)), platform, None, None, notices);
     Fixture { _dir: dir, core, mic, media, hotkey, overlay, autostart, secrets }
 }
 
@@ -974,7 +990,7 @@ fn correction_draft_works_without_a_user_file_and_rejects_bad_input() {
 #[test]
 fn history_audio_reads_only_files_in_the_audio_folder() {
     let f = fixture();
-    let history = f.core.history.as_ref().unwrap();
+    let history = f.core.history().unwrap();
     let entry = |text: &'static str| NewDictation {
         source_text: None,
         instruction: None,
@@ -1048,10 +1064,11 @@ fn failed_history_wav_loads_after_reopen_and_requires_history_enabled() {
     let audio = opit_core::pipeline::PreparedAudio { samples: vec![0.1; 16_000], audio_ms: 1000, speech_ms: 1000 };
     let id = history.record(&entry, Some(&audio), 1000).unwrap();
     drop(history);
-    f.core.history = Some(Arc::new(HistoryService::open(&db, f.core.paths.audio.clone()).unwrap()));
+    f.core.history =
+        HistoryAccess::ready(Some(Arc::new(HistoryService::open(&db, f.core.paths.audio.clone()).unwrap())));
     let loaded = f.core.history_retry_audio(id).unwrap();
     assert_eq!((loaded.samples.len(), loaded.audio_ms), (16_000, 1000));
-    let history = f.core.history.as_ref().unwrap();
+    let history = f.core.history().unwrap();
     for mode in ["edit", "translate"] {
         let mode_entry = NewDictation { mode, ..entry };
         let mode_id = history.record(&mode_entry, Some(&audio), 1000).unwrap();
@@ -1112,7 +1129,7 @@ fn prompt_budget_reflects_the_context_sentence() {
 #[test]
 fn history_commands_work_and_are_capped() {
     let f = fixture();
-    let history = f.core.history.clone().unwrap();
+    let history = f.core.history().unwrap().clone();
     for i in 0..3 {
         let entry = NewDictation {
             source_text: None,

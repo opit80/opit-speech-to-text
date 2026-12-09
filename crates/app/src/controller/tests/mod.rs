@@ -463,7 +463,7 @@ async fn saving_style_metadata_while_holding_each_recording_shortcut_keeps_the_s
             crate::startup::Paths::under(scratch.path().to_owned()),
             h.settings.clone(),
             h.handle.clone(),
-            None,
+            crate::history_service::HistoryAccess::ready(None),
             Platform {
                 foreground: h.foreground.clone(),
                 media: h.media.clone(),

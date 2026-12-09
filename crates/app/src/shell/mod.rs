@@ -19,7 +19,7 @@ use tracing::{error, info, warn};
 use crate::app_core::AppCore;
 use crate::controller::{Env, HistorySink, Msg};
 use crate::events::TauriEvents;
-use crate::history_service::{DisabledHistory, HistoryService};
+use crate::history_service::HistoryAccess;
 use crate::ipc;
 use crate::providers::HttpProviders;
 use crate::settings::{Settings, SettingsHandle};
@@ -137,20 +137,7 @@ fn setup(app: &mut tauri::App, paths: Paths, start_hidden: bool) {
         updates::spawn_auto_check(handle.clone(), settings.clone());
     }
 
-    let history = match HistoryService::open(&paths.history_db, paths.audio.clone()) {
-        Ok(history) => {
-            match history.purge_expired_audio(now_ms(), config.history.audio_retention_days) {
-                Ok(0) => {}
-                Ok(removed) => info!(removed, "expired audio files removed"),
-                Err(err) => warn!(error = %err, "audio clean-up failed"),
-            }
-            Some(Arc::new(history))
-        }
-        Err(err) => {
-            error!(error = %err, "history database unavailable; dictations will not be saved");
-            None
-        }
-    };
+    let history = HistoryAccess::start(paths.history_db.clone(), paths.audio.clone(), settings.clone());
 
     let (controller, inbox) = controller::channel();
     let platform::factory::PlatformServices { platform, paster, sounds } =
@@ -161,10 +148,7 @@ fn setup(app: &mut tauri::App, paths: Paths, start_hidden: bool) {
     let hotkey = platform.hotkey.clone();
     let mic = platform.mic.clone();
     let overlay = platform.overlay.clone();
-    let history_sink: Arc<dyn HistorySink> = match &history {
-        Some(history) => history.clone(),
-        None => Arc::new(DisabledHistory),
-    };
+    let history_sink: Arc<dyn HistorySink> = history.clone();
 
     let notices = loaded.notice.into_iter().chain(rules_notice).collect();
     let core = Arc::new(AppCore::new(

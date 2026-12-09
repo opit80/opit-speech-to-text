@@ -700,6 +700,8 @@ export const en = {
   "error.kind.timeout": "Request timed out",
   "error.kind.bad_response": "Provider sent an unreadable answer",
   "error.kind.rejected": "Provider rejected the request",
+  "error.kind.ask_directory": "The Ask working directory is unavailable. Choose an existing folder in Settings.",
+  "error.kind.local_runtime_integrity": "Local server files could not be verified. Download the server build again.",
   "error.kind.audio": "Audio could not be encoded",
   "error.kind.microphone": "Microphone unavailable",
   "error.kind.credentials": "Credential Manager error",

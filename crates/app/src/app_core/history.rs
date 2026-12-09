@@ -1,4 +1,4 @@
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use opit_core::history::{Dictation, UsageStats};
 use opit_core::learning::Dismissals;
@@ -9,8 +9,8 @@ use crate::history_service::HistoryService;
 impl AppCore {
     // ----- history -----
 
-    fn history(&self) -> Result<&HistoryService, CommandError> {
-        self.history.as_deref().ok_or_else(|| CommandError::new("unavailable", "history is not available"))
+    pub(crate) fn history(&self) -> Result<&Arc<HistoryService>, CommandError> {
+        self.history.get().ok_or_else(|| CommandError::new("unavailable", "history is not available"))
     }
 
     pub fn history_update_text(&self, id: i64, text: &str) -> Result<HistoryUpdate, CommandError> {

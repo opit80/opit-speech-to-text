@@ -299,6 +299,14 @@ impl Lang {
             Timeout => self.pick("Request timed out", "İstek zaman aşımına uğradı"),
             BadResponse => self.pick("Provider sent an unreadable answer", "Sağlayıcı okunamayan yanıt verdi"),
             Rejected => self.pick("Provider rejected the request", "Sağlayıcı isteği reddetti"),
+            AskDirectory => self.pick(
+                "The Ask working directory is unavailable. Choose an existing folder in Settings.",
+                "Sorma çalışma dizinine erişilemiyor. Ayarlar'dan mevcut bir klasör seçin.",
+            ),
+            LocalRuntimeIntegrity => self.pick(
+                "Local server files could not be verified. Download the server build again.",
+                "Yerel sunucu dosyaları doğrulanamadı. Sunucu sürümünü yeniden indirin.",
+            ),
             InsecureEndpoint => self.pick(
                 "Use HTTPS for endpoints outside this computer. HTTP is only allowed for loopback addresses.",
                 "Bu bilgisayar dışındaki sunucular için HTTPS kullanın. HTTP yalnızca yerel geri döngü adreslerinde kullanılabilir.",

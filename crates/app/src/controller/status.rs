@@ -24,6 +24,8 @@ pub enum ErrorKind {
     Timeout,
     BadResponse,
     Rejected,
+    AskDirectory,
+    LocalRuntimeIntegrity,
     InsecureEndpoint,
     Audio,
     Microphone,
@@ -33,7 +35,7 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    pub const ALL: [ErrorKind; 17] = [
+    pub const ALL: [ErrorKind; 19] = [
         ErrorKind::MissingKey,
         ErrorKind::InvalidKey,
         ErrorKind::PaymentRequired,
@@ -45,6 +47,8 @@ impl ErrorKind {
         ErrorKind::Timeout,
         ErrorKind::BadResponse,
         ErrorKind::Rejected,
+        ErrorKind::AskDirectory,
+        ErrorKind::LocalRuntimeIntegrity,
         ErrorKind::InsecureEndpoint,
         ErrorKind::Audio,
         ErrorKind::Microphone,
@@ -96,6 +100,7 @@ impl From<&ProviderError> for ErrorKind {
             ProviderError::Network(_) => ErrorKind::Network,
             ProviderError::Timeout => ErrorKind::Timeout,
             ProviderError::BadResponse(_) => ErrorKind::BadResponse,
+            ProviderError::LocalRuntimeIntegrity => ErrorKind::LocalRuntimeIntegrity,
         }
     }
 }

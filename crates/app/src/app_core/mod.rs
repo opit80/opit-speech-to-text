@@ -23,7 +23,7 @@ use std::time::Duration;
 use opit_core::rules::RulePack;
 
 use crate::controller::{ControllerHandle, DictationStatus};
-use crate::history_service::HistoryService;
+use crate::history_service::HistoryAccess;
 use crate::platform::{Capture, OverlayView, Tone};
 use crate::settings::SettingsHandle;
 use crate::startup::{Paths, StartupNotice};
@@ -35,7 +35,7 @@ pub struct AppCore {
     pub paths: Paths,
     pub settings: SettingsHandle,
     pub controller: ControllerHandle,
-    pub history: Option<Arc<HistoryService>>,
+    pub history: Arc<HistoryAccess>,
     pub platform: Platform,
     user_pack: Mutex<Option<RulePack>>,
     system_locale: Option<String>,
@@ -64,7 +64,7 @@ impl AppCore {
         paths: Paths,
         settings: SettingsHandle,
         controller: ControllerHandle,
-        history: Option<Arc<HistoryService>>,
+        history: Arc<HistoryAccess>,
         platform: Platform,
         user_pack: Option<RulePack>,
         system_locale: Option<String>,

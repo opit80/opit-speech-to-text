@@ -345,7 +345,8 @@ pub fn transcribe_path(
     } else {
         None
     };
-    let samples = files::decode::decode(path, cancel).map_err(|e| file_error(e, settings.lang, path))?;
+    let source = open_media_file(path).map_err(|e| file_error(e, settings.lang, path))?;
+    let samples = files::decode::decode_file(source, path, cancel).map_err(|e| file_error(e, settings.lang, path))?;
     let ctx = PipelineContext {
         primary: &primary,
         fallback: fallback.as_ref(),
@@ -368,6 +369,31 @@ pub fn transcribe_path(
         .map_err(|e| file_error(e, settings.lang, path))?;
     result.cleanup_failed |= wants_cleanup && cleanup.is_none();
     Ok(result)
+}
+
+fn open_media_file(path: &std::path::Path) -> std::result::Result<std::fs::File, FileError> {
+    let invalid = || FileError::Decode("read");
+    #[cfg(not(windows))]
+    if !path.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    let file = std::fs::File::open(path).map_err(|_| invalid())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{FILE_TYPE_DISK, GetFileType},
+        };
+        // The handle stays owned by `file` and is passed unchanged to the decoder.
+        if unsafe { GetFileType(HANDLE(file.as_raw_handle())) } != FILE_TYPE_DISK {
+            return Err(invalid());
+        }
+    }
+    if !file.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    Ok(file)
 }
 
 fn file_error(error: FileError, lang: Lang, path: &std::path::Path) -> CommandError {
@@ -433,6 +459,17 @@ pub async fn save(app: AppHandle, format: OutputFormat, prefixes: bool, speakers
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_inputs_require_a_regular_file_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.wav");
+        std::fs::write(&path, b"sample").unwrap();
+        assert_eq!(open_media_file(&path).unwrap().metadata().unwrap().len(), 6);
+        assert!(open_media_file(dir.path()).is_err());
+        #[cfg(windows)]
+        assert!(open_media_file(std::path::Path::new("NUL")).is_err());
+    }
 
     #[test]
     fn only_picked_files_start_one_worker_and_cancellation_wins_completion_race() {

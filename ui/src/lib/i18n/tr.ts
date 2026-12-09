@@ -702,6 +702,8 @@ export const tr: Record<MessageKey, string> = {
   "error.kind.timeout": "İstek zaman aşımına uğradı",
   "error.kind.bad_response": "Sağlayıcı okunamayan yanıt verdi",
   "error.kind.rejected": "Sağlayıcı isteği reddetti",
+  "error.kind.ask_directory": "Sorma çalışma dizinine erişilemiyor. Ayarlar'dan mevcut bir klasör seçin.",
+  "error.kind.local_runtime_integrity": "Yerel sunucu dosyaları doğrulanamadı. Sunucu sürümünü yeniden indirin.",
   "error.kind.audio": "Ses kodlanamadı",
   "error.kind.microphone": "Mikrofon kullanılamıyor",
   "error.kind.credentials": "Kimlik bilgisi deposu hatası",

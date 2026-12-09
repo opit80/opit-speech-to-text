@@ -64,13 +64,16 @@ impl AppCore {
     pub(super) fn save_locked(&self, mut config: AppConfig, notify_style: bool) -> Result<AppConfig, CommandError> {
         super::input::validate_shortcuts(&config).map_err(|err| self.shortcut_error(err))?;
         config.normalize();
-        if !config.ask.valid() || crate::ask::resolve_directory(&config.ask.working_dir).is_err() {
+        let old = self.config();
+        if !config.ask.valid()
+            || (old.ask.working_dir != config.ask.working_dir
+                && crate::ask::resolve_directory(&config.ask.working_dir).is_err())
+        {
             return Err(CommandError::new("invalid_input", self.settings.current().lang.ask_invalid()));
         }
         if self.bad_config_kept.load(Ordering::SeqCst) {
             self.move_bad_config_aside()?;
         }
-        let old = self.config();
         config.save(&self.paths.config)?;
         self.rebuild(config.clone());
         #[cfg(target_os = "linux")]

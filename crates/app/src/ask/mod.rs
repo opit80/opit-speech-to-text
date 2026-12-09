@@ -68,10 +68,6 @@ impl AskService {
         conversation.prepare(&config, now);
         let process_cancel = cancel.clone();
         let work = async {
-            let working_dir = config.working_dir.clone();
-            let directory = tokio::task::spawn_blocking(move || resolve_directory(&working_dir))
-                .await
-                .map_err(|_| ErrorKind::Rejected)??;
             match config.agent {
                 Agent::Chat => {
                     let secrets = self.secrets.clone();
@@ -96,6 +92,7 @@ impl AskService {
                     let input = format!("{SYSTEM_PROMPT}\n\n{request}");
                     let cancel = process_cancel.clone();
                     tokio::task::spawn_blocking(move || {
+                        let directory = resolve_directory(&config.working_dir)?;
                         let executable = cli::resolve(config.agent).ok_or(ErrorKind::Rejected)?;
                         let args = cli::arguments(&config, session.as_deref())?;
                         let stdout = process::run(
@@ -141,14 +138,14 @@ fn chat_error(error: CleanupError) -> ErrorKind {
 }
 
 pub fn resolve_directory(value: &str) -> Result<std::path::PathBuf, ErrorKind> {
-    let directory = if value.is_empty() { dirs::home_dir().ok_or(ErrorKind::Rejected)? } else { value.into() };
+    let directory = if value.is_empty() { dirs::home_dir().ok_or(ErrorKind::AskDirectory)? } else { value.into() };
     if !directory.is_absolute() || !directory.is_dir() {
-        return Err(ErrorKind::Rejected);
+        return Err(ErrorKind::AskDirectory);
     }
-    let directory = directory.canonicalize().map_err(|_| ErrorKind::Rejected)?;
+    let directory = directory.canonicalize().map_err(|_| ErrorKind::AskDirectory)?;
     #[cfg(windows)]
     let directory = {
-        let value = directory.to_str().ok_or(ErrorKind::Rejected)?;
+        let value = directory.to_str().ok_or(ErrorKind::AskDirectory)?;
         if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
             std::path::PathBuf::from(format!(r"\\{unc}"))
         } else {
@@ -245,5 +242,18 @@ mod tests {
         assert!(resolve_directory("relative/path").is_err());
         assert!(resolve_directory(dir.path().join("missing").to_str().unwrap()).is_err());
         assert!(resolve_directory("").is_ok());
+    }
+
+    #[tokio::test]
+    async fn cli_ask_reports_a_missing_workspace_before_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = AskConfig {
+            agent: Agent::Codex,
+            working_dir: dir.path().join("missing").to_str().unwrap().into(),
+            ..AskConfig::default()
+        };
+        let (_tx, cancel) = watch::channel(false);
+        let service = AskService::new(Arc::new(FakeSecrets::default()));
+        assert_eq!(service.answer(config, "Question".into(), cancel).await, Err(ErrorKind::AskDirectory));
     }
 }

@@ -9,6 +9,7 @@ pub enum Process {
     Native {
         child: Child,
         tree: crate::platform::process::Tree,
+        port: u16,
     },
     #[cfg(test)]
     Fake(std::sync::Arc<std::sync::atomic::AtomicBool>),
@@ -16,7 +17,7 @@ pub enum Process {
 impl Process {
     pub fn terminate(&mut self) {
         match self {
-            Self::Native { child, tree } => {
+            Self::Native { child, tree, .. } => {
                 tree.stop();
                 let _ = child.kill();
                 let _ = child.wait();
@@ -32,6 +33,18 @@ impl Process {
             Self::Fake(alive) => alive.load(std::sync::atomic::Ordering::SeqCst),
         }
     }
+
+    pub fn port_ready(&mut self) -> Result<bool> {
+        if !self.alive() {
+            return Err(LocalError::Crash);
+        }
+        match self {
+            Self::Native { child, port, .. } => listening_owner(*port, child.id()),
+            #[cfg(test)]
+            Self::Fake(_) => Ok(true),
+        }
+    }
+
     pub fn launch(exe: &Path, model: &Path, port: u16, threads: u16, gpu: bool) -> Result<Self> {
         let mut command = Command::new(exe);
         command
@@ -62,7 +75,7 @@ impl Process {
             let _ = child.wait();
             return Err(LocalError::Launch);
         }
-        Ok(Self::Native { child, tree })
+        Ok(Self::Native { child, tree, port })
     }
 }
 
@@ -88,6 +101,62 @@ pub fn free_port() -> Result<u16> {
         .and_then(|s| s.local_addr())
         .map(|a| a.port())
         .map_err(|_| LocalError::Port)
+}
+
+#[cfg(windows)]
+fn listening_owner(port: u16, pid: u32) -> Result<bool> {
+    use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_LISTENER,
+    };
+    use windows::Win32::Networking::WinSock::AF_INET;
+
+    let mut size = 0;
+    let mut table: Vec<u32> = Vec::new();
+    for _ in 0..4 {
+        let buffer = (!table.is_empty()).then(|| table.as_mut_ptr().cast());
+        // Storage is aligned for this table of DWORDs; size is the available byte count.
+        let status =
+            unsafe { GetExtendedTcpTable(buffer, &mut size, false, AF_INET.0.into(), TCP_TABLE_OWNER_PID_LISTENER, 0) };
+        if status == ERROR_INSUFFICIENT_BUFFER.0 {
+            table.resize((size as usize).div_ceil(size_of::<u32>()), 0);
+            size = (table.len() * size_of::<u32>()) as u32;
+            continue;
+        }
+        let Some(&count) = table.first() else { return Err(LocalError::Port) };
+        let offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
+        let capacity = table.len() * size_of::<u32>();
+        if status != 0 || count as usize > capacity.saturating_sub(offset) / size_of::<MIB_TCPROW_OWNER_PID>() {
+            return Err(LocalError::Port);
+        }
+        // The API returned `count` initialized rows, and the allocation bounds were checked.
+        let rows = unsafe {
+            std::slice::from_raw_parts(
+                table.as_ptr().cast::<u8>().add(offset).cast::<MIB_TCPROW_OWNER_PID>(),
+                count as usize,
+            )
+        };
+        let mut owned = false;
+        for row in rows {
+            if row.dwState == MIB_TCP_STATE_LISTEN.0 as u32
+                && u16::from_be(row.dwLocalPort as u16) == port
+                && matches!(row.dwLocalAddr.to_ne_bytes(), [127, 0, 0, 1] | [0, 0, 0, 0])
+            {
+                if row.dwOwningPid != pid {
+                    return Err(LocalError::PortOwner);
+                }
+                owned = true;
+            }
+        }
+        return Ok(owned);
+    }
+    Err(LocalError::Port)
+}
+
+#[cfg(not(windows))]
+fn listening_owner(_port: u16, _pid: u32) -> Result<bool> {
+    Err(LocalError::PortOwner)
 }
 
 pub fn idle_expired(last_used: Instant, now: Instant, minutes: u16) -> bool {
@@ -150,5 +219,14 @@ mod tests {
             readiness(Duration::from_secs(1), || async { Err(LocalError::Crash) }).await,
             Err(LocalError::Crash)
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn loopback_listener_must_belong_to_the_expected_process() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(listening_owner(port, std::process::id()).unwrap());
+        assert!(matches!(listening_owner(port, 0), Err(LocalError::PortOwner)));
     }
 }

@@ -246,8 +246,8 @@ pub async fn install(app: &AppHandle, controller: &ControllerHandle) -> Result<(
     update.timeout = Some(DOWNLOAD_TIMEOUT);
     info!(version = %update.version, "downloading the update");
     let progress_app = app.clone();
-    let result = update
-        .download_and_install(
+    let download = update
+        .download(
             move |chunk, total| {
                 if progress_app.state::<UpdateService>().with(|m| m.progress(chunk as u64, total)) {
                     publish(&progress_app);
@@ -256,6 +256,16 @@ pub async fn install(app: &AppHandle, controller: &ControllerHandle) -> Result<(
             || info!("update downloaded; starting the installer"),
         )
         .await;
+    let result = match download {
+        Ok(bytes) => tokio::task::spawn_blocking(move || {
+            // Keep the hold even if the caller goes away while the installer is starting.
+            let _hold = hold;
+            update.install(bytes).map_err(|err| err.to_string())
+        })
+        .await
+        .unwrap_or_else(|_| Err("the installer worker stopped".into())),
+        Err(err) => Err(err.to_string()),
+    };
     if let Err(err) = result {
         warn!(error = %err, "update install failed");
         app.state::<UpdateService>().with(|m| m.install_failed());

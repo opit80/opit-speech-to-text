@@ -34,19 +34,22 @@ pub fn allowed(url: &reqwest::Url, source: Source) -> bool {
     }
 }
 
-pub fn verify(path: &Path, artifact: &Artifact) -> Result<()> {
-    verify_cancellable(path, artifact, None)
-}
-
-fn verify_cancellable(path: &Path, artifact: &Artifact, cancel: Option<&watch::Receiver<bool>>) -> Result<()> {
+pub fn verify(path: &Path, artifact: &Artifact, cancelled: impl Fn() -> bool) -> Result<()> {
     let mut file = std::fs::File::open(path).map_err(|_| LocalError::Io)?;
     if file.metadata().map_err(|_| LocalError::Io)?.len() != artifact.size {
         return Err(LocalError::Hash);
     }
+    if sha256(&mut file, &cancelled)? != artifact.sha256 {
+        return Err(LocalError::Hash);
+    }
+    Ok(())
+}
+
+pub(super) fn sha256(file: &mut std::fs::File, cancelled: &impl Fn() -> bool) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0; 65536];
     loop {
-        if cancel.is_some_and(|rx| *rx.borrow()) {
+        if cancelled() {
             return Err(LocalError::Cancelled);
         }
         let count = file.read(&mut buffer).map_err(|_| LocalError::Io)?;
@@ -55,10 +58,7 @@ fn verify_cancellable(path: &Path, artifact: &Artifact, cancel: Option<&watch::R
         }
         hasher.update(&buffer[..count]);
     }
-    if format!("{:x}", hasher.finalize()) != artifact.sha256 {
-        return Err(LocalError::Hash);
-    }
-    Ok(())
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 struct Part(PathBuf);
@@ -134,7 +134,7 @@ pub async fn fetch(
 async fn publish(part: Part, destination: PathBuf, artifact: Artifact, cancel: watch::Receiver<bool>) -> Result<()> {
     let path = part.0.clone();
     let hash_cancel = cancel.clone();
-    tokio::task::spawn_blocking(move || verify_cancellable(&path, &artifact, Some(&hash_cancel)))
+    tokio::task::spawn_blocking(move || verify(&path, &artifact, || *hash_cancel.borrow()))
         .await
         .map_err(|_| LocalError::Io)??;
     if *cancel.borrow() {
@@ -187,11 +187,12 @@ mod tests {
             size: 3,
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         };
-        assert!(verify(&path, &artifact).is_ok());
+        assert!(verify(&path, &artifact, || false).is_ok());
+        assert!(matches!(verify(&path, &artifact, || true), Err(LocalError::Cancelled)));
         artifact.sha256 = super::super::catalogue::MODELS[0].sha256;
-        assert!(matches!(verify(&path, &artifact), Err(LocalError::Hash)));
+        assert!(matches!(verify(&path, &artifact, || false), Err(LocalError::Hash)));
         artifact.size = 4;
-        assert!(matches!(verify(&path, &artifact), Err(LocalError::Hash)));
+        assert!(matches!(verify(&path, &artifact, || false), Err(LocalError::Hash)));
     }
     #[test]
     fn host_allowlist_is_https_and_source_specific() {

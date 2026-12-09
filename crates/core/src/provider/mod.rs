@@ -107,6 +107,8 @@ pub enum ProviderError {
     Timeout,
     #[error("the provider sent an unreadable response: {0}")]
     BadResponse(String),
+    #[error("local server files could not be verified; download the server build again")]
+    LocalRuntimeIntegrity,
 }
 
 impl ProviderError {
@@ -139,6 +141,7 @@ impl ProviderError {
             Self::Network(_) => "network",
             Self::Timeout => "timeout",
             Self::BadResponse(_) => "bad_response",
+            Self::LocalRuntimeIntegrity => "local_runtime_integrity",
         }
     }
 }

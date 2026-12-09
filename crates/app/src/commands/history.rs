@@ -52,24 +52,21 @@ pub(super) async fn history_audio(core: Core<'_>, id: i64) -> Result<tauri::ipc:
 #[tauri::command]
 pub(super) async fn history_retry(core: Core<'_>, id: i64) -> Result<Dictation> {
     let core = core.inner().clone();
-    let _claim = core
-        .history
-        .as_ref()
-        .and_then(|history| history.claim_retry(id))
-        .ok_or_else(|| CommandError::new("unavailable", "history retry is already running or unavailable"))?;
-    let audio = blocking(core.clone(), move |core| core.history_retry_audio(id)).await?;
+    let (_claim, audio) = blocking(core.clone(), move |core| {
+        let claim = core
+            .history()?
+            .claim_retry(id)
+            .ok_or_else(|| CommandError::new("unavailable", "history retry is already running"))?;
+        Ok((claim, core.history_retry_audio(id)?))
+    })
+    .await?;
     core.controller.retry_history(id, audio).await.map_err(|kind| CommandError {
         code: "provider",
         message: core.settings.current().lang.error(kind).into(),
         kind: Some(kind),
     })?;
     blocking(core, move |core| {
-        core.history
-            .as_ref()
-            .ok_or_else(|| CommandError::new("unavailable", "history is unavailable"))?
-            .store()
-            .get(id)?
-            .ok_or_else(|| CommandError::new("unavailable", "history row was deleted"))
+        core.history()?.store().get(id)?.ok_or_else(|| CommandError::new("unavailable", "history row was deleted"))
     })
     .await
 }

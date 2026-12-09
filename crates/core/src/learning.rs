@@ -14,7 +14,10 @@ pub const MAX_SUGGESTIONS: usize = 8;
 pub const MAX_DISMISSALS: usize = 4096;
 pub const MAX_TERM_CHARS: usize = 256;
 const MAX_DIFF_CELLS: usize = 4_000_000;
-static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_][\p{L}\p{N}\p{M}_]*").unwrap());
+static WORD: LazyLock<Regex> = LazyLock::new(|| {
+    let part = r"[\p{L}\p{N}_][\p{L}\p{N}\p{M}_]*";
+    Regex::new(&format!(r"(?:{part}|\.[\p{{L}}_][\p{{L}}\p{{N}}\p{{M}}_]*)(?:\.{part})*(?:\+\+|#)?")).unwrap()
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -139,8 +142,8 @@ impl Dismissals {
     }
 }
 
-/// Word-level LCS alignment uses the same Turkish fold as rules. Punctuation is
-/// not an alignment token. Limit the matrix to 8 MB; unusually large edits simply
+/// Word-level LCS alignment uses the same Turkish fold as rules and keeps identifier
+/// punctuation. Limit the matrix to 8 MB; unusually large edits simply
 /// produce no automatic suggestions and can still be saved normally.
 pub fn diff_terms(before: &str, after: &str) -> Vec<TermChange> {
     if before == after {
@@ -257,6 +260,19 @@ mod tests {
     }
 
     #[test]
+    fn identifier_punctuation_is_preserved_in_suggestions() {
+        for (before, after) in
+            [("C", "C++"), ("C", "C#"), ("NET", ".NET"), ("Node js", "Node.js"), ("node.js", "node js")]
+        {
+            assert_eq!(
+                diff_terms(&format!("Use {before} today."), &format!("Use {after} today.")),
+                [pair(before, after)]
+            );
+        }
+        assert!(diff_terms("Hello. Next word", "Hello, Next word!").is_empty());
+    }
+
+    #[test]
     fn old_configs_default_to_enabled_and_disabled_round_trips() {
         let old: crate::config::AppConfig = serde_json::from_str("{}").unwrap();
         assert!(old.learning.enabled);
@@ -280,14 +296,13 @@ mod tests {
     }
 
     #[test]
-    fn ignores_punctuation_whitespace_insertions_and_deletions() {
+    fn ignores_sentence_punctuation_whitespace_insertions_and_deletions() {
         for (before, after) in [
             ("merhaba dünya", "merhaba,  dünya!"),
             ("bir iki", "bir yeni iki"),
             ("bir eski iki", "bir iki"),
             ("", "ekle"),
             ("sil", ""),
-            ("node.js", "node js"),
         ] {
             assert!(diff_terms(before, after).is_empty(), "{before:?} / {after:?}");
         }

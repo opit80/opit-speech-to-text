@@ -119,11 +119,48 @@ impl Request {
             }
             Command::HistoryRetry { id } => *id > 0,
             Command::ProfileUse { id } => !id.is_empty() && id.len() <= 256 && !id.contains('\0'),
-            Command::Transcribe { path, .. } => !path.is_empty() && path.len() <= 8192 && !path.contains('\0'),
+            Command::Transcribe { path, .. } => valid_media_path(path),
             _ => true,
         };
         if valid { Ok(()) } else { Err(Error::new("invalid_input", "Invalid command arguments.")) }
     }
+}
+
+fn valid_media_path(path: &str) -> bool {
+    if path.is_empty() || path.len() > 8192 || path.contains('\0') {
+        return false;
+    }
+    let path = path.replace('/', "\\");
+    let unc_disk = |unc: &str| {
+        let mut parts = unc.split('\\');
+        let Some(host) = parts.next() else { return false };
+        !host.is_empty()
+            && !matches!(host, "." | "?" | "??")
+            && parts.next().is_some_and(|share| {
+                let share = share.trim_end_matches([' ', '.']);
+                !share.is_empty() && !["pipe", "mailslot", "IPC$"].iter().any(|name| share.eq_ignore_ascii_case(name))
+            })
+    };
+    if let Some(device) = path.strip_prefix(r"\\?\") {
+        if device.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("UNC\\")) {
+            return unc_disk(&device[4..]);
+        }
+        // The CLI uses verbatim drive and UNC paths after canonicalization.
+        return matches!(device.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic());
+    }
+    if let Some(unc) = path.strip_prefix(r"\\") {
+        return unc_disk(unc);
+    }
+    if path.starts_with(r"\??\") {
+        return false;
+    }
+    let name = path.rsplit(['\\', ':']).next().unwrap_or_default();
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    !matches!(stem.as_str(), "CON" | "CONIN$" | "CONOUT$" | "AUX" | "NUL" | "PRN")
+        && !matches!(
+            stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+        )
 }
 
 /// Stable action names shared by the Linux app relay and the local-control server.
@@ -172,6 +209,33 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_rejects_device_and_pipe_names_and_accepts_disk_paths() {
+        for (path, allowed) in [
+            (r"\\.\pipe\media.wav", false),
+            (r"//./PhysicalDrive0", false),
+            (r"\\?\PiPe\media.wav", false),
+            (r"\\?\GLOBALROOT\Device\NamedPipe\media.wav", false),
+            (r"\??\pipe\media.wav", false),
+            (r"C:\NUL.wav", false),
+            (r"COM¹.txt", false),
+            (r"\\server\PiPe\media.wav", false),
+            (r"\\?\unc\server\mailslot\media.wav", false),
+            (r"C:\media.wav", true),
+            (r"\\?\C:\media.wav", true),
+            (r"\\server\share\media.wav", true),
+            (r"\\?\UNC\server\share\media.wav", true),
+        ] {
+            let request = Request::new(Command::Transcribe {
+                path: path.into(),
+                format: Format::Txt,
+                timestamps: false,
+                cleanup: false,
+            });
+            assert_eq!(decode_request(&serde_json::to_vec(&request).unwrap()).is_ok(), allowed, "{path}");
+        }
+    }
 
     #[test]
     fn shortcut_actions_are_bounded_and_roundtrip_without_exposing_invalid_input() {
