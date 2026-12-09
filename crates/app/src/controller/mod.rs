@@ -33,7 +33,7 @@ use tokio::task::AbortHandle;
 use tracing::{info, warn};
 
 pub use handle::{ControlAction, ControllerHandle, HoldRefusal, Inbox, UpdateHold, WorkGuard, channel};
-pub use status::{DictationState, DictationStatus, ErrorKind, meter};
+pub use status::{CancelAction, DictationState, DictationStatus, ErrorKind, meter};
 
 use status::view;
 use transcription::prepare_off_thread;
@@ -189,6 +189,7 @@ pub enum Msg {
     Stop,
     PauseResume,
     Cancel,
+    CancelFromUi(CancelAction),
     Retry,
     RetryHistory {
         id: i64,
@@ -663,6 +664,11 @@ impl<P: Providers> Controller<P> {
             Msg::Stop => self.stop(false),
             Msg::PauseResume => self.pause_resume(),
             Msg::Cancel => self.cancel(true),
+            Msg::CancelFromUi(action) => {
+                if self.cancel_action() == Some(action) {
+                    self.cancel(true);
+                }
+            }
             #[cfg(target_os = "linux")]
             Msg::Overlay(OverlayAction::Cancel) => self.cancel(true),
             Msg::Retry | Msg::Overlay(OverlayAction::Retry) => self.retry(),
@@ -840,6 +846,7 @@ impl<P: Providers> Controller<P> {
         };
         let status = self.status.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if status.state != state
+            || status.cancel_action != self.cancel_action()
             || status.waiting != self.waiting.len()
             || status.can_retry != (self.is_idle() && self.retry.is_some())
         {

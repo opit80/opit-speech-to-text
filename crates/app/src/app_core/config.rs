@@ -6,6 +6,7 @@ use opit_core::rules::RuleWarning;
 use tracing::{info, warn};
 
 use super::input::shortcut_mappings_changed;
+use super::types::{credential_in_use, credential_ref_taken, credential_refs};
 use super::{AppCore, CommandError};
 use crate::settings::Settings;
 use crate::startup;
@@ -43,8 +44,11 @@ impl AppCore {
 
     /// Validates, saves and applies a config from the UI; returns what was stored.
     pub fn save_config(&self, config: AppConfig) -> Result<AppConfig, CommandError> {
-        crate::local::validate_config(&config.local)?;
         let _guard = self.config_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if config.revision != self.config().revision {
+            return Err(CommandError::new("conflict", "the settings have changed"));
+        }
+        crate::local::validate_config(&config.local)?;
         self.save_locked(config, true)
     }
 
@@ -65,6 +69,14 @@ impl AppCore {
         super::input::validate_shortcuts(&config).map_err(|err| self.shortcut_error(err))?;
         config.normalize();
         let old = self.config();
+        for (owner, key_ref) in credential_refs(&config) {
+            if owner.key_ref(&old) != Some(key_ref)
+                && (credential_ref_taken(&old, key_ref, Some(&owner))
+                    || credential_ref_taken(&config, key_ref, Some(&owner)))
+            {
+                return Err(credential_in_use());
+            }
+        }
         if !config.ask.valid()
             || (old.ask.working_dir != config.ask.working_dir
                 && crate::ask::resolve_directory(&config.ask.working_dir).is_err())
@@ -74,6 +86,8 @@ impl AppCore {
         if self.bad_config_kept.load(Ordering::SeqCst) {
             self.move_bad_config_aside()?;
         }
+        config.revision =
+            old.revision.checked_add(1).ok_or_else(|| CommandError::new("config", "revision overflow"))?;
         config.save(&self.paths.config)?;
         self.rebuild(config.clone());
         #[cfg(target_os = "linux")]

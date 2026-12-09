@@ -16,7 +16,7 @@
   import { app, errorText, t } from "../../lib/state/app.svelte";
   import type { MessageKey } from "../../lib/i18n";
   import {
-    LANGUAGES, PROVIDER_KEYS, fixedAudioFormat, profileProblems, storedAudioFormat, uniqueProfileId, type ProfileProblem,
+    LANGUAGES, PROVIDER_KEYS, fixedAudioFormat, newProfileKeyRef, profileKeyNonce, profileProblems, storedAudioFormat, uniqueProfileId, type ProfileProblem,
   } from "./profiles";
   import type { Profile } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -64,8 +64,9 @@
   let disposed = false;
   let testRequest = 0;
 
-  /** A new custom profile gets its id (and key name) from its name when it is saved. */
+  /** A new custom profile gets its id from its name when it is saved. */
   const derivesId = untrack(() => isNew && !profile.id);
+  const keyNonce = profileKeyNonce();
   const problems = $derived(profileProblems(draft, all));
   const needsKey = $derived(draft.api_key_ref !== null);
   const scribe = $derived(draft.provider === "elevenlabs");
@@ -116,7 +117,7 @@
     touched[field] = true;
   }
 
-  /** The draft as it would be stored: a new custom profile gets its id and key name here. */
+  /** The draft as it would be stored. Existing profiles keep their credential references. */
   function resolved(): Profile {
     const p: Profile = $state.snapshot(draft);
     p.name = p.name.trim();
@@ -126,13 +127,15 @@
     if (derivesId) {
       const otherIds = all.map((other) => other.id);
       p.id = uniqueProfileId(p.name, otherIds);
-      if (p.api_key_ref !== null) p.api_key_ref = p.id;
+    }
+    if (p.api_key_ref !== null && (isNew || original.api_key_ref === null)) {
+      p.api_key_ref = newProfileKeyRef(p.id, app.config!, keyNonce);
     }
     return p;
   }
 
   function setNeedsKey(on: boolean) {
-    if (on) draft.api_key_ref = original.api_key_ref ?? draft.id;
+    if (on) draft.api_key_ref = original.api_key_ref ?? "";
     else {
       draft.api_key_ref = null;
       keyInput = "";
@@ -158,7 +161,7 @@
     const ref = draft.api_key_ref;
     let stale = false;
     storedKey = false;
-    if (!ref) return;
+    if (isNew || !ref) return;
     api.hasApiKey(ref)
       .then((has) => { if (!stale) storedKey = has; })
       .catch((error: unknown) => { if (!stale) keyError = errorText(error); });
@@ -217,7 +220,7 @@
     removeBusy = true;
     removeError = null;
     try {
-      await api.deleteApiKey(ref);
+      await api.deleteApiKey(ref, { kind: "profile", id: original.id });
       if (disposed) return;
       storedKey = false;
       removeOpen = false;

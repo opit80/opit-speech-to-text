@@ -209,6 +209,19 @@ impl<P: Providers> Controller<P> {
     }
 
     /// `announce: false` is the quiet variant used on shutdown.
+    pub(super) fn cancel_action(&self) -> Option<CancelAction> {
+        if self.preparing.is_some() || self.recording.is_some() {
+            return Some(CancelAction::Cancel);
+        }
+        match &self.phase {
+            Phase::Transcribing { cleaning: true, job, .. } if job.voice.is_none() && !job.ask => {
+                Some(CancelAction::SkipCleanup)
+            }
+            Phase::Transcribing { .. } | Phase::Salvaging { .. } => Some(CancelAction::Cancel),
+            Phase::Idle | Phase::Persisting { .. } | Phase::Pasting { .. } => None,
+        }
+    }
+
     pub(super) fn cancel(&mut self, announce: bool) {
         if let Some(pending) = &mut self.preparing {
             pending.cancelled.store(true, Ordering::Relaxed);
@@ -232,10 +245,11 @@ impl<P: Providers> Controller<P> {
             }
             return;
         }
+        let skip = announce && self.cancel_action() == Some(CancelAction::SkipCleanup);
         match &mut self.phase {
             Phase::Idle | Phase::Persisting { .. } | Phase::Pasting { .. } => return,
-            Phase::Transcribing { job, cancel, skip_cleanup, cleaning, asking, .. } => {
-                if announce && *cleaning && job.voice.is_none() && !job.ask {
+            Phase::Transcribing { cancel, skip_cleanup, cleaning, asking, .. } => {
+                if skip {
                     // The worker may have finished cleanup and queued its result already.
                     skip_cleanup.send_replace(true);
                     *cleaning = false;

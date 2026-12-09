@@ -3,7 +3,7 @@
   import { api } from "../../../lib/bridge/api";
   import { app, errorText, saveConfig, t } from "../../../lib/state/app.svelte";
   import type { MessageKey } from "../../../lib/i18n";
-  import { presetProfile, profileProblems, uniqueProfileId, type ProfileProblem } from "../../profiles/profiles";
+  import { newProfileKeyRef, presetProfile, profileKeyNonce, profileProblems, uniqueProfileId, type ProfileProblem } from "../../profiles/profiles";
   import { toast } from "../../../lib/state/toast.svelte";
   import type { Profile } from "../../../lib/bridge/types";
   import Banner from "../../../lib/components/Banner.svelte";
@@ -89,11 +89,20 @@
   let cancelChoiceRestore = () => {};
 
   /** The profile this step would store; null until the presets are loaded. */
+  const keyNonce = profileKeyNonce();
   const profile = $derived.by((): Profile | null => {
+    const config = app.config;
+    if (!config) return null;
     if (choice !== "custom") {
       // An existing Groq/OpenAI profile is used as it is; only a missing one is added from the preset.
       const chosen = choice === "local" && startProfile?.provider === "local_whisper" ? startProfile : presetProfile(choice, presets, app.config?.profiles ?? []);
-      return chosen ? { ...($state.snapshot(chosen) as Profile), ...(choice === "local" ? {model:localModel,api_key_ref:null} : {}) } : null;
+      if (!chosen) return null;
+      const p = $state.snapshot(chosen) as Profile;
+      if (choice === "local") return { ...p, model: localModel, api_key_ref: null };
+      if (p.api_key_ref !== null && !config.profiles.some((profile) => profile.id === p.id)) {
+        p.api_key_ref = newProfileKeyRef(p.id, config, keyNonce);
+      }
+      return p;
     }
     const template = editingCustom ?? presets.find((p) => !PRESET_IDS.includes(p.id));
     if (!template) return null;
@@ -108,7 +117,7 @@
       const ids = [...(app.config?.profiles ?? []).map((other) => other.id), ...PRESET_IDS];
       p.id = uniqueProfileId(p.name, ids);
     }
-    p.api_key_ref = needsKey ? (editingCustom?.api_key_ref ?? p.id) : null;
+    p.api_key_ref = needsKey ? (editingCustom?.api_key_ref ?? newProfileKeyRef(p.id, config, keyNonce)) : null;
     return p;
   });
 
@@ -121,7 +130,8 @@
   // An existing Groq/OpenAI profile may have been set up without a key; it is kept that way.
   const needsKeyNow = $derived(choice === "local" ? false : choice !== "custom" ? profile?.api_key_ref !== null : needsKey);
   // A new custom profile has no stored key yet, so only presets and an edited profile are checked.
-  const keyRef = $derived(choice !== "custom" || editingCustom ? (profile?.api_key_ref ?? null) : null);
+  const keyRef = $derived(app.config?.profiles.find((saved) =>
+    saved.id === profile?.id && saved.api_key_ref === profile.api_key_ref)?.api_key_ref ?? null);
   const ready = $derived(
     profile !== null && problems.length === 0 && !saving && !testBusy &&
       (testResult === "ok" ||
@@ -252,10 +262,8 @@
     saveError = null;
     try {
       if (key !== null && chosen.api_key_ref !== null) {
-        await api.setApiKey(chosen.api_key_ref, key);
+        await api.setApiKey(chosen.api_key_ref, key, { kind: "profile", id: chosen.id });
         if (disposed) return;
-        keyInput = "";
-        storedKey = true;
       }
       await saveConfig((c) => {
         const index = c.profiles.findIndex((p) => p.id === chosen.id);
@@ -263,7 +271,7 @@
         else if (edited) c.profiles[index] = chosen;
         c.active_profile_id = chosen.id;
       });
-      if (!disposed) onnext();
+      if (!disposed) { keyInput = ""; onnext(); }
     } catch (error) {
       if (!disposed) saveError = errorText(error);
     } finally {

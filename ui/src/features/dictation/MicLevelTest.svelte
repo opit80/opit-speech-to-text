@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
-  import { errorText, t } from "../../lib/state/app.svelte";
+  import { app, errorText, t } from "../../lib/state/app.svelte";
   import { onMicTest, type UnlistenFn } from "../../lib/bridge/events";
   import type { MicTestEvent } from "../../lib/bridge/types";
   import { rmsToDb } from "./speech-detection";
@@ -23,6 +23,7 @@
   let fellBack = $state(false);
   let verdict = $state<Verdict | null>(null);
   let error = $state<string | null>(null);
+  const dictating = $derived(app.status.state !== "idle");
   let peak = 0;
   // Every start, stop and unmount bumps this; results of an older start are ignored, which also
   // hides the "the microphone test was stopped" rejection that follows our own stop.
@@ -57,7 +58,7 @@
   }
 
   async function start() {
-    if (starting || running || disposed) return;
+    if (starting || running || disposed || dictating) return;
     const gen = ++generation;
     error = null;
     verdict = null;
@@ -129,7 +130,7 @@
 <div class="stack mic-test">
   <div class="row">
     <!-- One button for both actions, so keyboard focus stays on it. -->
-    <Button busy={starting} onclick={() => void (running ? stop() : start())}>
+    <Button busy={starting} disabled={!running && dictating} onclick={() => void (running ? stop() : start())}>
       {#if running}<Icon name="stop" />{t("mic.stop")}{:else}<Icon name="mic" />{t("mic.test")}{/if}
     </Button>
     {#if running}<span class="muted" role="status">{t("mic.speak")}</span>{/if}

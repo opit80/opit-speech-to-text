@@ -4,14 +4,18 @@
 export type Lang = "en" | "tr";
 export type Theme = "system" | "light" | "dark";
 
-export type ErrorKind =
-  | "missing_key" | "invalid_key" | "payment_required" | "model_not_found" | "too_large" | "rate_limited" | "server" | "network" | "timeout" | "insecure_endpoint"
-  | "bad_response" | "rejected" | "ask_directory" | "local_runtime_integrity" | "audio" | "microphone" | "credentials" | "paste" | "cancelled";
+export const ERROR_KINDS = [
+  "missing_key", "invalid_key", "payment_required", "model_not_found", "too_large", "rate_limited", "server", "network", "timeout", "insecure_endpoint",
+  "bad_response", "rejected", "ask_directory", "local_runtime_integrity", "audio", "microphone", "credentials", "paste", "cancelled",
+] as const;
+export type ErrorKind = typeof ERROR_KINDS[number];
 
 export type DictationState = "idle" | "recording" | "transcribing" | "cleaning" | "asking" | "pasting" | "cancelled" | "error";
+export type CancelAction = "cancel" | "skip_cleanup";
 
 export interface DictationStatus {
   state: DictationState;
+  cancel_action: CancelAction | null;
   can_retry: boolean;
   waiting: number;
   paused: boolean;
@@ -25,6 +29,7 @@ export interface DictationStatus {
 export type AudioFormat = "flac" | "wav";
 export type ResponseFormat = "verbose_json" | "json";
 export type ProviderKind = "openai_compatible" | "elevenlabs" | "local_whisper" | "deepgram";
+export type KeyOwner = { kind: "profile"; id: string } | { kind: "ask" } | { kind: "cleanup" };
 
 export interface LocalConfig {
   build: string;
@@ -134,6 +139,7 @@ export interface TranslateLanguage {
 }
 
 export interface AppConfig {
+  revision: number;
   local: LocalConfig;
   ask: AskConfig;
   cleanup: CleanupConfig;
@@ -324,11 +330,15 @@ export type StartupNotice =
   | { kind: "config_reset"; backup: string | null; reason: string }
   | { kind: "user_rules_broken"; reason: string };
 
-export type CommandErrorCode =
-  | "config" | "rules" | "history" | "secrets" | "provider" | "invalid_input" | "unavailable" | "update" | "learning"
-  | "file_busy" | "file_pick" | "file_result" | "file_timestamps" | "file_language" | "file_speakers"
-  | "file_decode" | "file_limit" | "file_cancelled" | "file_worker" | "file_save" | "file_blocked_by_update"
-  | "update_blocked_by_dictation" | "update_blocked_by_file_job";
+export const COMMAND_ERROR_CODES = [
+  "config", "conflict", "rules", "history", "secrets", "credential_in_use", "provider", "invalid_input", "unavailable",
+  "update", "learning", "ask", "cleanup", "mic_busy",
+  "local", "local_folder", "local_hash", "local_server_missing", "local_not_installed", "local_cancelled", "local_busy", "local_readiness",
+  "file_busy", "file_pick", "file_result", "file_timestamps", "file_language", "file_speakers",
+  "file_decode", "file_limit", "file_cancelled", "file_worker", "file_save", "file_blocked_by_update", "file_unsaved",
+  "update_blocked_by_dictation", "update_blocked_by_file_job",
+] as const;
+export type CommandErrorCode = typeof COMMAND_ERROR_CODES[number];
 export interface CommandError {
   code: CommandErrorCode;
   message: string;
@@ -403,7 +413,7 @@ export interface CleanupConfig {
   styles: CleanupStyle[];
 }
 export interface CleanupPreset { id: string; name: string; key_url: string; config: CleanupConfig }
-export interface CleanupTestResult { before: string; after: string }
+export interface CleanupTestResult { before: string; after: string; style: string }
 
 export interface FileOptions { language: string | null; cleanup: boolean; speakers: boolean }
 export type FilePhase = "idle" | "decoding" | "transcribing" | "cancelling" | "completed" | "cancelled" | "failed";

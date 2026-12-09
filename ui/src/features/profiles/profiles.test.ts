@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  PROVIDER_KEYS, fixedAudioFormat, presetProfile, profileProblems, slugify, storedAudioFormat, supportsLiveText, uniqueProfileId,
+  PROVIDER_KEYS, fixedAudioFormat, newProfileKeyRef, presetProfile, profileProblems, slugify, storedAudioFormat, supportsLiveText, uniqueProfileId,
 } from "./profiles";
-import type { Profile, ProviderKind } from "../../lib/bridge/types";
+import type { AppConfig, Profile, ProviderKind } from "../../lib/bridge/types";
 
 const base: Profile = {
   provider: "openai_compatible",
@@ -12,6 +12,16 @@ const base: Profile = {
 };
 
 describe("profile ids", () => {
+  it("scopes new credentials and skips references in use by any feature", () => {
+    const config = {
+      profiles: [{ ...base, api_key_ref: "PROFILE-ASK-SAMPLE" }],
+      cleanup: { api_key_ref: "profile-ask-sample-2" },
+      ask: { api_key_ref: "profile-ask-sample-3" },
+    } as AppConfig;
+    expect(newProfileKeyRef("ask", config, "sample")).toBe("profile-ask-sample-4");
+    config.ask.api_key_ref = "ask";
+    expect(newProfileKeyRef("another", config, "sample")).toBe("profile-another-sample");
+  });
   it("slugifies Turkish names", () => {
     expect(slugify("Ev Sunucusu Çalışma")).toBe("ev-sunucusu-calisma");
     expect(slugify("  İzmir  GPU!! ")).toBe("izmir-gpu");

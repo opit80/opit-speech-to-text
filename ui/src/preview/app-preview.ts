@@ -31,6 +31,7 @@ const styleDefaults: StyleDefaults[] = [
 ];
 const previewStyles: CleanupStyle[] = styleDefaults.map(({ id, names }) => ({ id, name: names.en, builtin: true, prompt: "", model: null, in_cycle: true, hotkey: [] }));
 const config: AppConfig = {
+  revision: 0,
   local: { build: "blas", threads: 0, gpu: false, idle_minutes: 10, preload: false, models_folder: null },
   ask: { agent: "chat", base_url: "https://api.openai.com/v1", chat_model: "gpt-4.1-mini", api_key_ref: "ask", claude_model: "sonnet", codex_model: "", permission: "restricted", working_dir: "", timeout_seconds: 180, output: "paste", continue_minutes: 10, cleanup_request: false },
   cleanup: { enabled: false, base_url: "https://inference.baseten.co/v1", model: "deepseek-ai/DeepSeek-V4.1-Flash-Fast", api_key_ref: "cleanup", prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean", styles: previewStyles },
@@ -105,7 +106,11 @@ if (params.get("failed") === "true" && rows[0]) {
   Object.assign(rows[0], { status: "failed", raw_text: "", text: "", error_code: "rate_limited", audio_path: "audio/9.wav" });
 }
 let paused = params.get("paused") === "true";
-let status: DictationStatus = { state: params.get("recording") === "true" ? "recording" : "idle", can_retry: false, waiting: 0, paused: false };
+const startingRecording = params.get("recording") === "true";
+let status: DictationStatus = {
+  state: startingRecording ? "recording" : "idle", cancel_action: startingRecording ? "cancel" : null,
+  can_retry: false, waiting: 0, paused: false,
+};
 let completion: ReturnType<typeof setTimeout> | undefined;
 let fileCompletion: ReturnType<typeof setTimeout> | undefined;
 let fileState: FileState = { revision: 0, name: null, phase: "idle", progress: null, result: null, error: null,
@@ -113,7 +118,7 @@ let fileState: FileState = { revision: 0, name: null, phase: "idle", progress: n
 const fileEvent = () => ({ revision: fileState.revision, phase: fileState.phase, progress: fileState.progress, unsaved: fileState.unsaved });
 const fileText = "Toplantı notlarını birlikte gözden geçirelim.";
 async function changeStatus(state: DictationStatus["state"]) {
-  status = { state, can_retry: false, waiting: 0, paused: false };
+  status = { state, cancel_action: state === "recording" || state === "transcribing" ? "cancel" : null, can_retry: false, waiting: 0, paused: false };
   await emit("dictation-status", status);
 }
 mockIPC(async (command, payload) => {
@@ -178,12 +183,19 @@ mockIPC(async (command, payload) => {
       const id = (payload as { id: string }).id;
       if (!config.cleanup.styles.some((style) => style.id === id)) throw { code: "invalid_input", message: "unknown cleanup style", kind: null };
       config.cleanup.active_style_id = id;
+      config.revision++;
       await emit("config-changed", structuredClone(config));
       return structuredClone(config);
     }
     case "has_api_key": return false;
     case "set_api_key": return;
-    case "test_cleanup": return { before: "um today today we have a meeting it starts at three", after: "Today we have a meeting. It starts at three." };
+    case "test_cleanup": {
+      const { active_style_id: id } = (payload as { config: AppConfig["cleanup"] }).config;
+      const fallback = styleDefaults.find((style) => style.id === (id === "raw" ? "clean" : id));
+      const style = fallback?.names[config.ui_language === "en" ? "en" : "tr"]
+        ?? config.cleanup.styles.find((style) => style.id === id)?.name ?? id;
+      return { before: "um today today we have a meeting it starts at three", after: "Today we have a meeting. It starts at three.", style };
+    }
     case "toggle_dictation": {
       if (status.state === "recording") {
         await changeStatus("transcribing");
@@ -197,7 +209,9 @@ mockIPC(async (command, payload) => {
     case "get_hotkey_state": return { paused, pending: false, error: null };
     case "set_hotkey_paused": paused = !!(payload as { paused: boolean }).paused; return { paused, pending: false, error: null };
     case "save_config": {
-      Object.assign(config, structuredClone((payload as { config: AppConfig }).config));
+      const submitted = (payload as { config: AppConfig }).config;
+      if (submitted.revision !== config.revision) throw { code: "conflict", message: "", kind: null };
+      Object.assign(config, structuredClone(submitted), { revision: config.revision + 1 });
       return structuredClone(config);
     }
     case "set_hotkey_capture":

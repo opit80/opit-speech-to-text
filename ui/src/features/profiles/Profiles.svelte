@@ -104,12 +104,11 @@
     const ids = profiles.map((p) => p.id);
     const draft: Profile = $state.snapshot(preset);
     if (!isPreset(draft.id)) {
-      // Custom server: the id and key name are derived from the name when it is saved.
+      // Custom server: the form chooses the id and credential reference when it is saved.
       Object.assign(draft, { id: "", name: "", base_url: "", model: "", api_key_ref: "" });
     } else if (ids.includes(draft.id)) {
       // A second account of the same provider gets its own id and key.
       draft.id = uniqueProfileId(draft.name, ids);
-      draft.api_key_ref = draft.provider === "local_whisper" ? null : draft.id;
     }
     editing = { profile: draft, isNew: true, session: ++sessions };
   }
@@ -129,7 +128,7 @@
     const originalId = current.isNew ? null : current.profile.id;
     if (key !== null && profile.api_key_ref) {
       try {
-        await api.setApiKey(profile.api_key_ref, key);
+        await api.setApiKey(profile.api_key_ref, key, { kind: "profile", id: profile.id });
       } catch (error) {
         throw new KeySaveError(error);
       }
@@ -178,7 +177,7 @@
       if (!disposed) deleteOpen = false;
       const ref = target.api_key_ref;
       const removed = !saved.profiles.some((p) => p.id === target.id);
-      if (removed && ref && !saved.profiles.some((p) => p.api_key_ref === ref)) {
+      if (removed && ref) {
         try {
           await api.deleteApiKey(ref);
         } catch (error) {

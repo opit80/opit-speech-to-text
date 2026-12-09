@@ -45,7 +45,7 @@
   async function storeKey() {
     if (draft.agent === "chat" && draft.api_key_ref && keyInput.trim()) {
       const key = keyInput; keyInput = "";
-      await api.setApiKey(draft.api_key_ref, key);
+      await api.setApiKey(draft.api_key_ref, key, { kind: "ask" });
     }
   }
   async function save() {

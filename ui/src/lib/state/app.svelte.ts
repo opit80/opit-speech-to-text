@@ -1,6 +1,7 @@
 // The one place the UI keeps live app state. Filled by commands at start-up, then by events.
 import { api } from "../bridge/api";
 import { describeError } from "../bridge/errors";
+import { isNewerConfig, saveConfigWithRetry } from "./config-save";
 import { onConfigChanged, onPlatformCapabilitiesChanged, onFileProgress, onHotkeyState, onNavigate, onStatus, onUpdateState, type UnlistenFn } from "../bridge/events";
 import { mergeFileWork } from "../../features/files/files";
 import { resolveLang, translate, type MessageKey, type Params } from "../i18n";
@@ -34,7 +35,7 @@ export const app = $state<AppState>({
   info: null,
   capabilities: null,
   config: null,
-  status: { state: "idle", can_retry: false, waiting: 0, paused: false },
+  status: { state: "idle", cancel_action: null, can_retry: false, waiting: 0, paused: false },
   hotkey: { paused: false, pending: false, error: null },
   lang: resolveLang(null, navigator.language),
   notices: [],
@@ -85,15 +86,19 @@ export function errorText(error: unknown): string {
 }
 
 function setConfig(config: AppConfig): void {
+  if (!isNewerConfig(app.config, config)) return;
   app.config = config;
-  app.lang = resolveLang(config.ui_language, app.info?.system_locale);
+  updateLanguage();
+}
+
+function updateLanguage(): void {
+  app.lang = resolveLang(app.config?.ui_language ?? null, app.info?.system_locale);
   document.documentElement.lang = app.lang;
 }
 
 /** Subscribes first (so nothing is missed), then loads. Returns the unsubscribe function. */
 export async function initApp(): Promise<() => void> {
   let statusSeen = false;
-  let configSeen = false;
   let hotkeySeen = false;
   let updateSeen = false;
   const stops: UnlistenFn[] = [];
@@ -117,10 +122,7 @@ export async function initApp(): Promise<() => void> {
         statusSeen = true;
         app.status = s;
       }),
-      onConfigChanged((config) => {
-        configSeen = true;
-        setConfig(config);
-      }),
+      onConfigChanged(setConfig),
       onHotkeyState((h) => {
         hotkeySeen = true;
         app.hotkey = h;
@@ -153,7 +155,8 @@ export async function initApp(): Promise<() => void> {
     ]);
     setFileWork(file);
     app.info = info;
-    setConfig(configSeen && app.config ? app.config : config);
+    setConfig(config);
+    updateLanguage();
     if (!statusSeen) app.status = status;
     if (!hotkeySeen) app.hotkey = hotkey;
     if (!updateSeen) setUpdate(update);
@@ -170,14 +173,13 @@ const enqueueSave = createSerialQueue();
 
 /** Queues a save using the latest config when it runs, then adopts what Rust stored. */
 export function saveConfig(mutate: (draft: AppConfig) => void): Promise<AppConfig> {
-  return enqueueSave(async () => {
-    if (!app.config) throw new Error("config not loaded");
-    const draft = $state.snapshot(app.config) as AppConfig;
-    mutate(draft);
-    const saved = await api.saveConfig(draft);
-    setConfig(saved);
-    return saved;
-  });
+  return enqueueSave(() => saveConfigWithRetry(
+    () => {
+      if (!app.config) throw new Error("config not loaded");
+      return $state.snapshot(app.config) as AppConfig;
+    },
+    api.getConfig, api.saveConfig, setConfig, mutate,
+  ));
 }
 
 /** Selects a cleanup style, queued with config saves so neither overwrites the other. */

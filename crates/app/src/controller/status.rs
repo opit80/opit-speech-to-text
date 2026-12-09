@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use opit_core::pipeline::PipelineError;
 use opit_core::provider::ProviderError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,10 +133,18 @@ pub enum DictationState {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelAction {
+    Cancel,
+    SkipCleanup,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DictationStatus {
     #[serde(flatten)]
     pub state: DictationState,
+    pub cancel_action: Option<CancelAction>,
     /// Audio of the last failed dictation is kept; "Try again" resends it.
     pub can_retry: bool,
     /// Finished recordings waiting behind the current processing item.
@@ -148,7 +156,14 @@ pub struct DictationStatus {
 
 impl Default for DictationStatus {
     fn default() -> Self {
-        Self { state: DictationState::Idle, can_retry: false, waiting: 0, paused: false, retry_wait: None }
+        Self {
+            state: DictationState::Idle,
+            cancel_action: None,
+            can_retry: false,
+            waiting: 0,
+            paused: false,
+            retry_wait: None,
+        }
     }
 }
 
@@ -271,6 +286,7 @@ impl<P: Providers> Controller<P> {
         }
         let status = DictationStatus {
             state,
+            cancel_action: self.cancel_action(),
             can_retry: self.is_idle() && self.retry.is_some(),
             waiting: self.waiting.len(),
             paused: self.recording.as_ref().is_some_and(|r| r.paused),
@@ -331,6 +347,7 @@ mod tests {
     fn status_serializes_flat_for_the_ui() {
         let status = DictationStatus {
             state: DictationState::Error { kind: ErrorKind::Network, message: "Ağ hatası".into() },
+            cancel_action: None,
             can_retry: true,
             waiting: 2,
             paused: false,
@@ -339,9 +356,12 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"state":"error","kind":"network","message":"Ağ hatası","can_retry":true,"waiting":2,"paused":false})
+            serde_json::json!({"state":"error","kind":"network","message":"Ağ hatası","cancel_action":null,"can_retry":true,"waiting":2,"paused":false})
         );
         let idle = serde_json::to_value(DictationStatus::default()).unwrap();
-        assert_eq!(idle, serde_json::json!({"state":"idle","can_retry":false,"waiting":0,"paused":false}));
+        assert_eq!(
+            idle,
+            serde_json::json!({"state":"idle","cancel_action":null,"can_retry":false,"waiting":0,"paused":false})
+        );
     }
 }

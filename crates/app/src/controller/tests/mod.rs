@@ -1097,6 +1097,7 @@ struct Harness {
     foreground: Arc<FakeForegroundApp>,
     handle: ControllerHandle,
     states: mpsc::UnboundedReceiver<DictationStatus>,
+    last_status: Option<DictationStatus>,
     settings: SettingsHandle,
     providers: Arc<ProviderState>,
     mic: Arc<FakeMic>,
@@ -1266,6 +1267,41 @@ async fn escape_after_cleanup_completion_overrides_success_and_failure_before_de
 }
 
 #[tokio::test]
+async fn home_skip_cleanup_stays_non_destructive_if_the_button_action_is_stale() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(10)))
+        .mount(&server)
+        .await;
+    let mut config = AppConfig::default();
+    config.cleanup.enabled = true;
+    config.cleanup.base_url = server.uri();
+    config.cleanup.api_key_ref = None;
+    let client = Arc::new(CleanupClient::new(config.cleanup.clone(), None).unwrap());
+    let gate = Arc::new(TranscriptionDeliveryGate { completed: Semaphore::new(0), deliver: Semaphore::new(0) });
+    let mut h = harness_with_delivery_gate(config, Some(gate.clone()));
+    *h.providers.cleanup.lock().unwrap() = Some(client);
+    h.script("groq", vec![Ok("three input words")]);
+    h.hotkey(HotkeyEvent::ComboDown);
+    let recording = h.wait_for(|s| s.state == Recording).await;
+    assert_eq!(recording.cancel_action, Some(CancelAction::Cancel));
+    h.hotkey(HotkeyEvent::ComboDown);
+    let cleaning = h.wait_for(|s| s.state == DictationState::Cleaning).await;
+    assert_eq!(cleaning.cancel_action, Some(CancelAction::SkipCleanup));
+    h.send(Msg::CancelFromUi(CancelAction::Cancel));
+    h.send(Msg::CancelFromUi(CancelAction::SkipCleanup));
+    h.send(Msg::CancelFromUi(CancelAction::SkipCleanup));
+    gate.wait_until_completed().await;
+    gate.deliver.add_permits(1);
+    let pasting = h.wait_for(|s| s.state == Pasting).await;
+    assert_eq!(pasting.cancel_action, None);
+    h.wait_for(|s| s.state == Idle).await;
+    assert_eq!(h.history.entries()[0].cleanup_status, Some(cleanup::CleanupStatus::Skipped));
+}
+
+#[tokio::test]
 async fn second_escape_after_skipping_cleanup_cancels_the_pending_dictation() {
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1431,6 +1467,7 @@ fn harness_with_delivery_gate(config: AppConfig, gate: Option<Arc<TranscriptionD
         foreground,
         handle,
         states,
+        last_status: None,
         settings,
         providers,
         mic,
@@ -1467,6 +1504,7 @@ impl Harness {
                 .await
                 .expect("status timed out")
                 .expect("controller stopped");
+            self.last_status = Some(status.clone());
             if predicate(&status) {
                 return status;
             }
@@ -1492,6 +1530,11 @@ impl Harness {
                 .await
                 .expect("timed out waiting for a state change")
                 .expect("controller stopped");
+            let previous = self.last_status.replace(status.clone());
+            // This helper checks state sequences. Action-only changes are tested via wait_for.
+            if previous.is_some_and(|prev| DictationStatus { cancel_action: status.cancel_action, ..prev } == status) {
+                continue;
+            }
             if status.state == Transcribing && status.retry_wait.is_some() {
                 was_waiting = true;
                 continue;

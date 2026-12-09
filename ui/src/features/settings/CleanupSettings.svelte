@@ -68,7 +68,7 @@
 
   async function storeKey(config: CleanupConfig) {
     if (config.api_key_ref && keyInput.trim()) {
-      await api.setApiKey(config.api_key_ref, keyInput);
+      await api.setApiKey(config.api_key_ref, keyInput, { kind: "cleanup" });
       keyInput = "";
       storedKey = true;
       onkeysaved?.();
@@ -163,6 +163,7 @@
     {#if error}<Banner tone="error">{error}</Banner>{/if}
     {#if result && resultFor === signature && !keyInput}
       <div class="stack result" role="status">
+        <p>{t("cleanup.tested_style", { style: result.style })}</p>
         <p><strong>{t("cleanup.before")}</strong></p><p class="selectable">{result.before}</p>
         <p><strong>{t("cleanup.after")}</strong></p><p class="selectable">{result.after}</p>
       </div>

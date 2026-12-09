@@ -12,7 +12,7 @@ mod types;
 
 pub use config::autostart_wanted;
 pub use types::{
-    CommandError, CorrectionDraft, HOTKEY_CAPTURE_LIMIT, HistoryUpdate, HotkeyState, MAX_HISTORY_TEXT_BYTES,
+    CommandError, CorrectionDraft, HOTKEY_CAPTURE_LIMIT, HistoryUpdate, HotkeyState, KeyOwner, MAX_HISTORY_TEXT_BYTES,
     MIC_TEST_LIMIT, MicTestEvent, MicTestSink, Platform, RulesPreview, USER_PACK_TEMPLATE,
 };
 
