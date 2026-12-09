@@ -1171,6 +1171,7 @@ fn cleanup_errors_keep_safe_kinds_for_all_consumers() {
         (CleanupError::MissingKey, ErrorKind::MissingKey, "missing_key"),
         (CleanupError::InvalidKey, ErrorKind::InvalidKey, "invalid_key"),
         (CleanupError::PaymentRequired, ErrorKind::PaymentRequired, "payment_required"),
+        (CleanupError::InsecureEndpoint, ErrorKind::InsecureEndpoint, "insecure_endpoint"),
         (CleanupError::ModelNotFound, ErrorKind::ModelNotFound, "model_not_found"),
         (CleanupError::RateLimited, ErrorKind::RateLimited, "rate_limited"),
         (CleanupError::Server, ErrorKind::Server, "server"),

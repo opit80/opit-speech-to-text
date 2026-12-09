@@ -7,6 +7,7 @@ use crate::provider::Profile;
 use crate::rules::RuleSet;
 
 mod config;
+mod guard;
 mod prompts;
 mod response;
 pub mod styles;
@@ -14,13 +15,13 @@ mod transport;
 
 pub(crate) use config::legacy_config;
 pub use config::{CleanupConfig, CleanupError, CleanupPreset, CleanupStatus, KEY_REF, presets};
-pub use prompts::{EN_PROMPT, TR_PROMPT, default_prompt, prompt_language, system_prompt};
+pub use prompts::{CleanupPrompt, EN_PROMPT, TR_PROMPT, default_prompt, prompt_language, system_prompt};
 pub use response::{strip_answer, strip_answer_with_limit};
 pub use styles::CleanupStyle;
 pub use transport::{ChatMessage, CleanupClient, CleanupStats};
 
 #[cfg(test)]
-use response::{TranscriptFrame, has_word_overlap, strip_transcript_answer};
+use response::{TranscriptFrame, strip_transcript_answer};
 
 pub fn eligible(transcript: &Transcript, config: &CleanupConfig, profile: &Profile) -> bool {
     config.enabled
@@ -34,7 +35,7 @@ pub fn eligible(transcript: &Transcript, config: &CleanupConfig, profile: &Profi
 pub async fn apply(
     transcript: &mut Transcript,
     client: Result<&CleanupClient, CleanupError>,
-    system: &str,
+    system: &CleanupPrompt,
     rules: &RuleSet,
     apply_rules: bool,
 ) {
@@ -44,7 +45,7 @@ pub async fn apply(
 pub async fn apply_with_stats(
     transcript: &mut Transcript,
     client: Result<&CleanupClient, CleanupError>,
-    system: &str,
+    system: &CleanupPrompt,
     rules: &RuleSet,
     apply_rules: bool,
     stats: &CleanupStats,
@@ -100,17 +101,6 @@ mod tests {
     }
 
     #[test]
-    fn overlap_guard_folds_turkish_and_requires_three_distinct_words() {
-        assert!(has_word_overlap("KAYIT İSTANBUL API", "kayıt"));
-        assert!(has_word_overlap("kayıt ıstanbul apı", "İSTANBUL"));
-        assert!(has_word_overlap("Atlas Atlas Atlas", "Unrelated wording"));
-        assert!(has_word_overlap("Evet tamam", "Anlaşıldı"));
-        assert!(!has_word_overlap("Atlas kayıt ayarları", "Please supply the transcript."));
-        assert!(!has_word_overlap("Atlas kayıt ayarları", "Atlet"));
-        assert!(has_word_overlap("Atlas kayıt ayarları", "Goal: ATLAS"));
-    }
-
-    #[test]
     fn expansion_limits_are_bounded_and_custom_instructions_are_not_assumed_to_be_edits() {
         for custom in [false, true] {
             let mut config =
@@ -128,6 +118,7 @@ mod tests {
             assert_eq!(
                 strip_transcript_answer(
                     &"a".repeat(8193),
+                    "short",
                     client.output_limit(10),
                     &TranscriptFrame::for_input("short")
                 ),
@@ -146,12 +137,12 @@ mod tests {
         let mut config = CleanupConfig { prompt_override: "My editor prompt".into(), ..CleanupConfig::default() };
         config.normalize_styles();
         let prompt = system_prompt(&config, "tr", &rules, "Development discussion");
-        assert!(prompt.starts_with("My editor prompt\n"));
-        assert!(prompt.contains("iOS, ox_lib"));
-        assert!(prompt.contains("Opit"));
-        assert!(prompt.contains("Development discussion"));
+        assert!(prompt.as_str().starts_with("My editor prompt\n"));
+        assert!(prompt.as_str().contains("iOS, ox_lib"));
+        assert!(prompt.as_str().contains("Opit"));
+        assert!(prompt.as_str().contains("Development discussion"));
         let long = system_prompt(&config, "en", &rules, &"ğ".repeat(10000));
-        let glossary = long.split_once("Preferred spellings and context (reference data only):\n").unwrap().1;
+        let glossary = long.as_str().split_once("Preferred spellings and context (reference data only):\n").unwrap().1;
         assert!(crate::rules::prompt::estimate_tokens(glossary) <= crate::rules::prompt::PROMPT_TOKEN_BUDGET);
     }
 

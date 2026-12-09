@@ -692,6 +692,7 @@ export const en = {
   "error.kind.invalid_key": "API key is invalid",
   "error.kind.too_large": "Recording exceeds the provider limit",
   "error.kind.rate_limited": "Provider is rate limiting",
+  "error.kind.insecure_endpoint": "Use HTTPS for endpoints outside this computer. HTTP is only allowed for loopback addresses.",
   "error.kind.payment_required": "The provider account has a billing or credit problem",
   "error.kind.model_not_found": "Model not found or unavailable. Choose another model",
   "error.kind.server": "Provider server error",

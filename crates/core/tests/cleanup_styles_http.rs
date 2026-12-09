@@ -27,9 +27,9 @@ async fn named_style_resolves_model_and_language_prompt_with_shared_glossary() {
     let rules =
         RuleSet::compile(&[RulePack::from_yaml("schema: 1\nid: user\nname: Personal\nterms: [Opit]\n").unwrap()]).0;
     let prompt = cleanup::system_prompt(&config, "tr", &rules, "Shared context");
-    assert!(prompt.contains(&cleanup::styles::builtin_prompt("formal", "tr")));
-    assert!(prompt.contains("Opit"));
-    assert!(prompt.contains("Shared context"));
+    assert!(prompt.as_str().contains(&cleanup::styles::builtin_prompt("formal", "tr")));
+    assert!(prompt.as_str().contains("Opit"));
+    assert!(prompt.as_str().contains("Shared context"));
     let client = CleanupClient::new(config, None).unwrap();
     assert!(client.clean("Some dictated result.", &prompt).await.is_ok());
 }

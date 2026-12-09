@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
   import { app, errorText, saveConfig, t } from "../../lib/state/app.svelte";
+  import { chatEndpointIssue } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
   import type { AskConfig, AgentStatus, AskAgent } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -30,6 +31,7 @@
   const outputs = $derived([
     { value: "paste", label: t("ask.paste") }, { value: "copy", label: t("ask.copy") },
   ]);
+  const insecureEndpoint = $derived(draft.agent === "chat" && chatEndpointIssue(draft.base_url) === "insecure");
   const installed = $derived(draft.agent === "chat" || statuses.some((s) => s.agent === draft.agent && s.installed));
 
   onMount(() => {
@@ -47,6 +49,7 @@
     }
   }
   async function save() {
+    if (insecureEndpoint) return;
     busy = true; error = null; result = null;
     try {
       await storeKey();
@@ -58,6 +61,7 @@
     finally { if (!disposed) busy = false; }
   }
   async function test() {
+    if (insecureEndpoint) return;
     busy = true; error = null; result = null;
     try {
       await storeKey();
@@ -107,11 +111,12 @@
     </Field>
     <Select label={t("ask.output")} value={draft.output} options={outputs} onchange={(value) => draft.output = value as AskConfig["output"]} />
   </fieldset>
+  {#if insecureEndpoint}<Banner tone="warning">{t("error.kind.insecure_endpoint")}</Banner>{/if}
   {#if error}<Banner tone="error">{error}</Banner>{/if}
   {#if result}<p class="answer" role="status">{result}</p>{/if}
   <div class="row">
-    <Button busy={busy} disabled={!loaded || !installed} onclick={() => void test()}>{t("ask.test")}</Button>
-    <Button type="submit" variant="primary" disabled={busy}>{t("common.save")}</Button>
+    <Button busy={busy} disabled={!loaded || !installed || insecureEndpoint} onclick={() => void test()}>{t("ask.test")}</Button>
+    <Button type="submit" variant="primary" disabled={busy || insecureEndpoint}>{t("common.save")}</Button>
   </div>
 </form>
 

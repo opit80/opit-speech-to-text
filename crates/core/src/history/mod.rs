@@ -397,8 +397,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Dictation> {
 
 fn safe_error_code(code: Option<&str>) -> Option<&str> {
     code.map(|code| match code {
-        "invalid_key" | "too_large" | "rate_limited" | "server" | "network" | "timeout" | "bad_response"
-        | "rejected" | "audio" | "cancelled" => code,
+        "invalid_key" | "payment_required" | "too_large" | "rate_limited" | "server" | "network" | "timeout"
+        | "bad_response" | "rejected" | "audio" | "cancelled" => code,
         _ => "rejected",
     })
 }
@@ -688,6 +688,25 @@ mod tests {
         failed.error_code = Some("private provider body");
         let id = store.insert(&failed).unwrap();
         assert_eq!(store.get(id).unwrap().unwrap().error_code.as_deref(), Some("rejected"));
+    }
+
+    #[test]
+    fn payment_required_round_trips_through_sqlite_insert_and_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let store = HistoryStore::open(&path).unwrap();
+        let mut failed = entry("", "", 123);
+        failed.status = TranscriptStatus::Failed;
+        failed.error_code = Some("payment_required");
+        let inserted = store.insert(&failed).unwrap();
+        let replaced = store.insert(&entry("", "", 456)).unwrap();
+        assert!(store.replace(replaced, &failed, false).unwrap());
+        drop(store);
+
+        let store = HistoryStore::open(&path).unwrap();
+        for id in [inserted, replaced] {
+            assert_eq!(store.get(id).unwrap().unwrap().error_code.as_deref(), Some("payment_required"));
+        }
     }
 
     #[test]

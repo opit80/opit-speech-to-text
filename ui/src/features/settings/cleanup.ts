@@ -1,13 +1,22 @@
 import type { CleanupConfig, CleanupPreset } from "../../lib/bridge/types";
 
+export function chatEndpointIssue(baseUrl: string): "invalid" | "insecure" | null {
+  try {
+    const url = new URL(baseUrl.trim());
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      return "invalid";
+    }
+    // The URL parser normalizes IPv4 to dotted decimal and keeps IPv6 brackets.
+    const host = url.hostname;
+    const loopback = host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
+    return url.protocol === "http:" && !loopback ? "insecure" : null;
+  } catch { return "invalid"; }
+}
+
 /** Model IDs stay free-form, including unknown or locally installed models. */
 export function cleanupValid(config: CleanupConfig): boolean {
-  try {
-    const url = new URL(config.base_url.trim());
-    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash
-      && !!config.model.trim() && Number.isInteger(config.timeout_seconds)
-      && config.timeout_seconds >= 1 && config.timeout_seconds <= 120;
-  } catch { return false; }
+  return !chatEndpointIssue(config.base_url) && !!config.model.trim() && Number.isInteger(config.timeout_seconds)
+    && config.timeout_seconds >= 1 && config.timeout_seconds <= 120;
 }
 
 export function cleanupPreset(config: CleanupConfig, presets: CleanupPreset[]): string {

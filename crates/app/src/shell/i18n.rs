@@ -298,6 +298,10 @@ impl Lang {
             Timeout => self.pick("Request timed out", "İstek zaman aşımına uğradı"),
             BadResponse => self.pick("Provider sent an unreadable answer", "Sağlayıcı okunamayan yanıt verdi"),
             Rejected => self.pick("Provider rejected the request", "Sağlayıcı isteği reddetti"),
+            InsecureEndpoint => self.pick(
+                "Use HTTPS for endpoints outside this computer. HTTP is only allowed for loopback addresses.",
+                "Bu bilgisayar dışındaki sunucular için HTTPS kullanın. HTTP yalnızca yerel geri döngü adreslerinde kullanılabilir.",
+            ),
             Audio => self.pick("Audio could not be encoded", "Ses kodlanamadı"),
             Microphone => self.pick("Microphone unavailable", "Mikrofon kullanılamıyor"),
             Credentials => self.pick("Credential Manager error", "Kimlik bilgisi deposu hatası"),

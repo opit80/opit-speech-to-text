@@ -46,7 +46,8 @@ impl AppCore {
     pub fn cleanup_test_client(
         &self,
         mut config: opit_core::cleanup::CleanupConfig,
-    ) -> Result<(Option<opit_core::cleanup::CleanupClient>, String, String), CommandError> {
+    ) -> Result<(Option<opit_core::cleanup::CleanupClient>, opit_core::cleanup::CleanupPrompt, String), CommandError>
+    {
         use opit_core::cleanup::{CleanupClient, CleanupError, system_prompt};
         config.normalize_styles();
         let settings = self.settings.current();

@@ -24,6 +24,7 @@ pub enum ErrorKind {
     Timeout,
     BadResponse,
     Rejected,
+    InsecureEndpoint,
     Audio,
     Microphone,
     Credentials,
@@ -32,7 +33,7 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    pub const ALL: [ErrorKind; 16] = [
+    pub const ALL: [ErrorKind; 17] = [
         ErrorKind::MissingKey,
         ErrorKind::InvalidKey,
         ErrorKind::PaymentRequired,
@@ -44,6 +45,7 @@ impl ErrorKind {
         ErrorKind::Timeout,
         ErrorKind::BadResponse,
         ErrorKind::Rejected,
+        ErrorKind::InsecureEndpoint,
         ErrorKind::Audio,
         ErrorKind::Microphone,
         ErrorKind::Credentials,
@@ -55,7 +57,11 @@ impl ErrorKind {
     pub fn needs_settings(self) -> bool {
         matches!(
             self,
-            ErrorKind::MissingKey | ErrorKind::InvalidKey | ErrorKind::ModelNotFound | ErrorKind::Credentials
+            ErrorKind::MissingKey
+                | ErrorKind::InvalidKey
+                | ErrorKind::ModelNotFound
+                | ErrorKind::Credentials
+                | ErrorKind::InsecureEndpoint
         )
     }
 }
@@ -73,6 +79,7 @@ impl From<opit_core::cleanup::CleanupError> for ErrorKind {
             Network => Self::Network,
             Timeout => Self::Timeout,
             Rejected => Self::Rejected,
+            InsecureEndpoint => Self::InsecureEndpoint,
             BadResponse | Truncated => Self::BadResponse,
         }
     }

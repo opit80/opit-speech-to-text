@@ -694,6 +694,7 @@ export const tr: Record<MessageKey, string> = {
   "error.kind.invalid_key": "API anahtarı geçersiz",
   "error.kind.too_large": "Kayıt sağlayıcı sınırını aşıyor",
   "error.kind.rate_limited": "Sağlayıcı istek sınırına takıldı",
+  "error.kind.insecure_endpoint": "Bu bilgisayar dışındaki sunucular için HTTPS kullanın. HTTP yalnızca yerel geri döngü adreslerinde kullanılabilir.",
   "error.kind.payment_required": "Sağlayıcı hesabında bakiye veya ödeme sorunu var",
   "error.kind.model_not_found": "Model bulunamadı veya kullanılamıyor. Başka bir model seçin",
   "error.kind.server": "Sağlayıcı sunucu hatası",

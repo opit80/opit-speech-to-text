@@ -56,7 +56,7 @@ pub fn builtin_name(id: &str, language: &str) -> Option<&'static str> {
 }
 
 fn is_turkish(language: &str) -> bool {
-    super::default_prompt(language) == TR_PROMPT
+    super::prompts::is_turkish(language)
 }
 
 pub fn builtin_prompt(id: &str, language: &str) -> String {
@@ -267,7 +267,7 @@ mod tests {
         let effective = config.for_style(&style);
         assert_eq!(effective.model, "style-model");
         let rules = crate::rules::RuleSet::compile(&[]).0;
-        assert!(super::super::system_prompt(&effective, "en", &rules, "").starts_with("My prompt\n"));
+        assert!(super::super::system_prompt(&effective, "en", &rules, "").as_str().starts_with("My prompt\n"));
         style.model = Some(" ".into());
         assert_eq!(config.for_style(&style).model, config.model);
     }

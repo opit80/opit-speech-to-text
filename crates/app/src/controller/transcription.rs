@@ -41,6 +41,8 @@ impl Drop for CleanupLog {
         info!(
             session = self.session, outcome = self.outcome, error_kind,
             attempts = self.stats.attempts(), elapsed_ms = self.started.elapsed().as_millis() as u64,
+            response_headers_ms = ?self.stats.response_headers_ms(), max_tokens = self.stats.max_tokens(),
+            guard_rejection = self.stats.guard_rejection(),
             model = %self.model, "cleanup finished"
         );
     }

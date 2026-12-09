@@ -150,6 +150,8 @@ pub enum CleanupError {
     Network,
     #[error("cleanup timed out")]
     Timeout,
+    #[error("use HTTPS for chat endpoints outside this computer")]
+    InsecureEndpoint,
     #[error("cleanup request was rejected")]
     Rejected,
     #[error("cleanup returned an invalid answer")]

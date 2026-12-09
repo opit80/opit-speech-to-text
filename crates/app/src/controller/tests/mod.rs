@@ -52,7 +52,17 @@ fn cleanup_log_records_one_safe_metadata_line_for_every_outcome() {
         });
         let text = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
         assert_eq!(text.lines().count(), 1);
-        for field in ["session=42", "attempts=0", "elapsed_ms=", "model=test-model", kind, outcome] {
+        for field in [
+            "session=42",
+            "attempts=0",
+            "elapsed_ms=",
+            "model=test-model",
+            "response_headers_ms=",
+            "max_tokens=",
+            "guard_rejection=",
+            kind,
+            outcome,
+        ] {
             assert!(text.contains(field), "missing {field}");
         }
     }

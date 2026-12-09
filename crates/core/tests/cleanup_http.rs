@@ -5,6 +5,10 @@ use opit_core::rules::{RulePack, RuleSet};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+fn english_prompt() -> cleanup::CleanupPrompt {
+    cleanup::CleanupPrompt::new(cleanup::EN_PROMPT, "en")
+}
+
 fn transcript() -> Transcript {
     Transcript {
         raw_text: "ee ios ios için ox_lib aç".into(),
@@ -49,7 +53,7 @@ async fn http_errors_have_safe_specific_kinds_without_retrying() {
         )
         .unwrap();
         let stats = cleanup::CleanupStats::default();
-        let error = client.clean_with_stats("some input words", cleanup::EN_PROMPT, &stats).await.unwrap_err();
+        let error = client.clean_with_stats("some input words", &english_prompt(), &stats).await.unwrap_err();
         assert_eq!(error, expected);
         assert!(!error.to_string().contains("private"));
         assert!(!error.to_string().contains("API_KEY_INVALID"));
@@ -58,14 +62,14 @@ async fn http_errors_have_safe_specific_kinds_without_retrying() {
 }
 
 #[tokio::test]
-async fn stalled_400_body_is_rejected_before_the_hedge_starts() {
+async fn stalled_400_body_is_rejected_with_bounded_inspection() {
     use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        // Keep every response open, including any hedge, without completing the chunked body.
+        // Leave the chunked response body incomplete.
         let mut connections = Vec::new();
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
@@ -92,7 +96,7 @@ async fn stalled_400_body_is_rejected_before_the_hedge_starts() {
     .unwrap();
     let stats = cleanup::CleanupStats::default();
     let started = Instant::now();
-    let result = client.clean_with_stats("some input words", cleanup::EN_PROMPT, &stats).await;
+    let result = client.clean_with_stats("some input words", &english_prompt(), &stats).await;
     let elapsed = started.elapsed();
     server.abort();
     let _ = server.await;
@@ -103,11 +107,19 @@ async fn stalled_400_body_is_rejected_before_the_hedge_starts() {
 }
 
 #[tokio::test]
-async fn invalid_key_marker_is_detected_only_within_the_bounded_prefix() {
+async fn invalid_key_requires_structured_json_within_the_bounded_prefix() {
+    let structured = |padding: usize| {
+        format!(r#"{{"error":{{"details":[{{"reason":"API_KEY_INVALID"}}],"message":"{}"}}}}"#, "x".repeat(padding))
+    };
     for (body, expected) in [
-        (format!("{}API_KEY_INVALID", "x".repeat(64 * 1024 - 15)), CleanupError::InvalidKey),
-        (format!("{}API_KEY_INVALID", "x".repeat(64 * 1024 - 5)), CleanupError::Rejected),
-        (format!("{}API_KEY_INVALID", "x".repeat(64 * 1024)), CleanupError::Rejected),
+        (structured(63 * 1024), CleanupError::InvalidKey),
+        (structured(64 * 1024), CleanupError::Rejected),
+        (r#"{"error":{"status":"API_KEY_INVALID"}}"#.into(), CleanupError::InvalidKey),
+        (r#"{"error":{"code":"API_KEY_INVALID"}}"#.into(), CleanupError::InvalidKey),
+        (r#"{"error":{"message":"API_KEY_INVALID"}}"#.into(), CleanupError::Rejected),
+        (r#"{"error":{"details":[{"message":"API_KEY_INVALID"}]}}"#.into(), CleanupError::Rejected),
+        (r#"{"request":{"code":"API_KEY_INVALID"}}"#.into(), CleanupError::Rejected),
+        ("API_KEY_INVALID".into(), CleanupError::Rejected),
     ] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -118,7 +130,7 @@ async fn invalid_key_marker_is_detected_only_within_the_bounded_prefix() {
         let client =
             CleanupClient::new(CleanupConfig { base_url: server.uri(), api_key_ref: None, ..Default::default() }, None)
                 .unwrap();
-        let error = client.clean("some input words", cleanup::EN_PROMPT).await.unwrap_err();
+        let error = client.clean("some input words", &english_prompt()).await.unwrap_err();
         assert_eq!(error, expected);
     }
 }
@@ -136,7 +148,7 @@ async fn null_content_is_empty_and_length_is_distinct_even_with_null_content() {
             .await;
         let config = CleanupConfig { base_url: server.uri(), api_key_ref: None, ..CleanupConfig::default() };
         let client = CleanupClient::new(config, None).unwrap();
-        assert_eq!(client.clean("some input words", cleanup::EN_PROMPT).await, Err(expected));
+        assert_eq!(client.clean("some input words", &english_prompt()).await, Err(expected));
     }
 }
 
@@ -158,67 +170,18 @@ async fn cleanup_and_voice_mode_token_budgets_have_reasoning_headroom_and_a_cap(
             ..CleanupConfig::default()
         };
         let client = CleanupClient::new(config, None).unwrap();
-        client.clean("short input", cleanup::EN_PROMPT).await.unwrap();
-        client.clean(&"a".repeat(20000), cleanup::EN_PROMPT).await.unwrap();
+        client.clean("short input", &english_prompt()).await.unwrap();
+        client.clean(&"a".repeat(20000), &english_prompt()).await.unwrap();
         client.complete_mode(&[cleanup::ChatMessage { role: "user", content: "short input".into() }]).await.unwrap();
         let requests = server.received_requests().await.unwrap();
         let bodies: Vec<serde_json::Value> = requests.iter().map(|r| r.body_json().unwrap()).collect();
-        assert_eq!(bodies[0]["max_tokens"], if effort == Some("low") { 6144 } else { 2048 });
+        let short_budget = bodies[0]["max_tokens"].as_u64().unwrap();
+        let base = short_budget - if effort == Some("low") { 4096 } else { 0 };
+        assert!((128..512).contains(&base));
         assert_eq!(bodies[1]["max_tokens"], 16384);
         assert_eq!(bodies[2]["max_tokens"], 16384);
         assert_eq!(bodies[2]["messages"][0]["content"], "short input");
     }
-}
-
-#[tokio::test]
-async fn stalled_first_attempt_is_recovered_by_one_hedge_within_the_total_budget() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
-    let server = MockServer::start().await;
-    let count = AtomicUsize::new(0);
-    Mock::given(method("POST"))
-        .respond_with(move |_: &wiremock::Request| {
-            let delay = if count.fetch_add(1, Ordering::SeqCst) == 0 { 6000 } else { 20 };
-            ResponseTemplate::new(200).set_delay(Duration::from_millis(delay)).set_body_json(serde_json::json!({
-                "choices": [{"message": {"content": "Edited text."}, "finish_reason": "stop"}]
-            }))
-        })
-        .expect(2)
-        .mount(&server)
-        .await;
-    let config =
-        CleanupConfig { base_url: server.uri(), api_key_ref: None, timeout_seconds: 5, ..CleanupConfig::default() };
-    let client = CleanupClient::new(config, None).unwrap();
-    let started = Instant::now();
-    let stats = cleanup::CleanupStats::default();
-    assert_eq!(client.clean_with_stats("some input text", cleanup::EN_PROMPT, &stats).await.unwrap(), "Edited text.");
-    assert_eq!(stats.attempts(), 2);
-    assert!(started.elapsed() >= Duration::from_millis(2500));
-    assert!(started.elapsed() < Duration::from_secs(5));
-}
-
-#[tokio::test]
-async fn both_stalled_attempts_share_one_total_deadline() {
-    use std::time::{Duration, Instant};
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(10)))
-        .expect(2)
-        .mount(&server)
-        .await;
-    let config =
-        CleanupConfig { base_url: server.uri(), api_key_ref: None, timeout_seconds: 5, ..CleanupConfig::default() };
-    let client = CleanupClient::new(config, None).unwrap();
-    let started = Instant::now();
-    let stats = cleanup::CleanupStats::default();
-    assert_eq!(
-        client.clean_with_stats("some input words", cleanup::EN_PROMPT, &stats).await,
-        Err(CleanupError::Timeout)
-    );
-    assert_eq!(stats.attempts(), 2);
-    // Allow scheduler jitter, but never a second full timeout budget.
-    assert!(started.elapsed() >= Duration::from_secs(5));
-    assert!(started.elapsed() < Duration::from_millis(5300));
 }
 
 #[tokio::test]
@@ -228,12 +191,12 @@ async fn client_errors_are_never_retried() {
         Mock::given(method("POST")).respond_with(ResponseTemplate::new(status)).expect(1).mount(&server).await;
         let config = CleanupConfig { base_url: server.uri(), api_key_ref: None, ..CleanupConfig::default() };
         let client = CleanupClient::new(config, None).unwrap();
-        assert!(client.clean("some input words", cleanup::EN_PROMPT).await.is_err());
+        assert!(client.clean("some input words", &english_prompt()).await.is_err());
     }
 }
 
 #[tokio::test]
-async fn terminal_errors_do_not_hedge_for_any_shared_transport_caller() {
+async fn terminal_errors_are_not_retried_by_any_shared_transport_caller() {
     for mode in 0..3 {
         for (status, content, finish, expected) in [
             (400, Some("private response"), "stop", CleanupError::Rejected),
@@ -270,7 +233,7 @@ async fn terminal_errors_do_not_hedge_for_any_shared_transport_caller() {
             let stats = cleanup::CleanupStats::default();
             let messages = [cleanup::ChatMessage { role: "user", content: "some input words".into() }];
             let result = match mode {
-                0 => client.clean_with_stats("some input words", cleanup::EN_PROMPT, &stats).await,
+                0 => client.clean_with_stats("some input words", &english_prompt(), &stats).await,
                 1 => client.complete_mode_with_stats(&messages, &stats).await,
                 _ => client.complete(&messages).await,
             };
@@ -296,7 +259,7 @@ async fn connection_errors_retry_once_without_resetting_the_budget() {
     let client = CleanupClient::new(config, None).unwrap();
     let stats = cleanup::CleanupStats::default();
     let started = std::time::Instant::now();
-    let error = client.clean_with_stats("some input words", cleanup::EN_PROMPT, &stats).await.unwrap_err();
+    let error = client.clean_with_stats("some input words", &english_prompt(), &stats).await.unwrap_err();
     assert!(matches!(error, CleanupError::Network | CleanupError::Timeout));
     assert_eq!(stats.attempts(), 2);
     assert!(started.elapsed() < std::time::Duration::from_millis(5300));
@@ -307,118 +270,42 @@ async fn equally_slow_valid_responses_succeed_for_cleanup_voice_modes_and_ask() 
     use std::time::{Duration, Instant};
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)).set_body_json(serde_json::json!({
-            "choices": [{"message": {"content": "Edited text."}, "finish_reason": "stop"}]
-        })))
-        .expect(6)
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(1200)).set_body_json(
+            serde_json::json!({
+                "choices": [{"message": {"content": "Edited text."}, "finish_reason": "stop"}]
+            }),
+        ))
+        .expect(3)
         .mount(&server)
         .await;
     let config =
-        CleanupConfig { base_url: server.uri(), api_key_ref: None, timeout_seconds: 8, ..CleanupConfig::default() };
+        CleanupConfig { base_url: server.uri(), api_key_ref: None, timeout_seconds: 2, ..CleanupConfig::default() };
     let client = CleanupClient::new(config, None).unwrap();
     let stats = cleanup::CleanupStats::default();
     let messages = [cleanup::ChatMessage { role: "user", content: "some input words".into() }];
     let started = Instant::now();
+    let system = english_prompt();
     let (cleaned, generated, answer) = tokio::join!(
-        client.clean_with_stats("some input text", cleanup::EN_PROMPT, &stats),
+        client.clean_with_stats("some input text", &system, &stats),
         client.complete_mode(&messages),
         client.complete(&messages),
     );
     for result in [cleaned, generated, answer] {
         assert_eq!(result.unwrap(), "Edited text.");
     }
-    assert_eq!(stats.attempts(), 2);
-    assert!(started.elapsed() >= Duration::from_secs(5));
-    assert!(started.elapsed() < Duration::from_secs(8));
-}
-
-#[tokio::test]
-async fn hedge_race_keeps_the_pending_success_when_either_attempt_fails() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
-    // The first succeeds after the hedge fails; then the hedge succeeds after
-    // the first fails. Both failures happen after the second request starts.
-    for first_fails in [false, true] {
-        let server = MockServer::start().await;
-        let count = AtomicUsize::new(0);
-        Mock::given(method("POST"))
-            .respond_with(move |_: &wiremock::Request| {
-                let first = count.fetch_add(1, Ordering::SeqCst) == 0;
-                let fails = first == first_fails;
-                let delay_ms = match (first, fails) {
-                    (true, true) => 1100,
-                    (true, false) => 1500,
-                    (false, true) => 20,
-                    (false, false) => 500,
-                };
-                let response = if fails {
-                    ResponseTemplate::new(500)
-                } else {
-                    ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                        "choices": [{"message": {"content": "Edited text."}, "finish_reason": "stop"}]
-                    }))
-                };
-                response.set_delay(Duration::from_millis(delay_ms))
-            })
-            .expect(2)
-            .mount(&server)
-            .await;
-        let client = CleanupClient::new(
-            CleanupConfig { base_url: server.uri(), api_key_ref: None, timeout_seconds: 2, ..CleanupConfig::default() },
-            None,
-        )
-        .unwrap();
-        let started = Instant::now();
-        assert_eq!(client.clean("some input text", cleanup::EN_PROMPT).await.unwrap(), "Edited text.");
-        assert!(started.elapsed() < Duration::from_secs(2));
-    }
-}
-
-#[tokio::test]
-async fn first_success_wins_in_either_order() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
-    for first_wins in [false, true] {
-        let server = MockServer::start().await;
-        let count = AtomicUsize::new(0);
-        Mock::given(method("POST"))
-            .respond_with(move |_: &wiremock::Request| {
-                let first = count.fetch_add(1, Ordering::SeqCst) == 0;
-                let delay_ms = match (first, first_wins) {
-                    (true, true) => 1300,
-                    (true, false) => 5000,
-                    (false, true) => 1000,
-                    (false, false) => 20,
-                };
-                ResponseTemplate::new(200).set_delay(Duration::from_millis(delay_ms)).set_body_json(serde_json::json!({
-                    "choices": [{"message": {"content": if first { "First answer." } else { "Hedged answer." }}, "finish_reason": "stop"}]
-                }))
-            })
-            .expect(2)
-            .mount(&server)
-            .await;
-        let client = CleanupClient::new(
-            CleanupConfig { base_url: server.uri(), api_key_ref: None, timeout_seconds: 2, ..CleanupConfig::default() },
-            None,
-        )
-        .unwrap();
-        let started = Instant::now();
-        assert_eq!(
-            client.clean("some input answer", cleanup::EN_PROMPT).await.unwrap(),
-            if first_wins { "First answer." } else { "Hedged answer." }
-        );
-        assert!(started.elapsed() < Duration::from_millis(1800));
-    }
+    assert_eq!(stats.attempts(), 1);
+    assert!(started.elapsed() >= Duration::from_millis(1200));
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[tokio::test]
 async fn stalled_attempt_counts_and_deadlines_at_timeout_boundaries() {
     use std::time::{Duration, Instant};
-    for (seconds, attempts) in [(1, 1), (2, 2), (3, 2), (8, 2)] {
+    for seconds in [1, 2, 3] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(20)))
-            .expect(attempts)
+            .expect(1)
             .mount(&server)
             .await;
         let client = CleanupClient::new(
@@ -434,10 +321,10 @@ async fn stalled_attempt_counts_and_deadlines_at_timeout_boundaries() {
         let stats = cleanup::CleanupStats::default();
         let started = Instant::now();
         assert_eq!(
-            client.clean_with_stats("some input words", cleanup::EN_PROMPT, &stats).await,
+            client.clean_with_stats("some input words", &english_prompt(), &stats).await,
             Err(CleanupError::Timeout)
         );
-        assert_eq!(u64::from(stats.attempts()), attempts);
+        assert_eq!(stats.attempts(), 1);
         let budget = Duration::from_secs(u64::from(seconds));
         assert!(started.elapsed() >= budget);
         assert!(started.elapsed() < budget + Duration::from_millis(500));
@@ -483,7 +370,7 @@ async fn request_shape_glossary_and_final_casing() {
     assert_eq!(body["model"], config.model);
     assert_eq!(body["temperature"], 0);
     assert_eq!(body["reasoning_effort"], "none");
-    assert!(body["max_tokens"].as_u64().unwrap() >= 6144);
+    assert!((4224..4608).contains(&body["max_tokens"].as_u64().unwrap()));
     assert_eq!(body["messages"][1]["content"], "<transcript>\nios ios için ox_lib aç\n</transcript>");
     let prompt = body["messages"][0]["content"].as_str().unwrap();
     assert!(prompt.starts_with(cleanup::TR_PROMPT));
@@ -521,7 +408,7 @@ async fn failures_keep_rules_applied_text_and_never_expose_server_body() {
         let client = CleanupClient::new(config, None).unwrap();
         let mut t = transcript();
         let before = t.text.clone();
-        cleanup::apply(&mut t, Ok(&client), cleanup::EN_PROMPT, &RuleSet::empty(), true).await;
+        cleanup::apply(&mut t, Ok(&client), &english_prompt(), &RuleSet::empty(), true).await;
         assert_eq!(t.text, before);
         assert_eq!(t.cleanup_status, Some(CleanupStatus::Failed));
         assert_eq!(t.cleanup_error, Some(expected));
@@ -544,7 +431,7 @@ async fn timeout_and_omitted_reasoning_and_disabled_guards() {
         ..CleanupConfig::default()
     };
     let client = CleanupClient::new(config.clone(), None).unwrap();
-    assert_eq!(client.clean("some input words", cleanup::EN_PROMPT).await, Err(CleanupError::Timeout));
+    assert_eq!(client.clean("some input words", &english_prompt()).await, Err(CleanupError::Timeout));
     let requests = server.received_requests().await.unwrap();
     let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
     assert!(body.get("reasoning_effort").is_none());
@@ -586,15 +473,22 @@ async fn transcript_framing_and_echo_stripping_also_cover_custom_instructions() 
             }
             let system = cleanup::system_prompt(&config, language, &RuleSet::empty(), "");
             if instructions != 0 {
-                assert!(system.starts_with("My custom editor\n"));
+                assert!(system.as_str().starts_with("My custom editor\n"));
             }
             let client = CleanupClient::new(config, None).unwrap();
             assert_eq!(client.clean("Atlas ayarlarını aç", &system).await.unwrap(), "Atlas ayarlarını aç.");
             let requests = server.received_requests().await.unwrap();
             let body: serde_json::Value = requests[0].body_json().unwrap();
             let prompt = body["messages"][0]["content"].as_str().unwrap();
-            assert!(prompt.contains("<transcript>"));
-            assert!(prompt.contains("</transcript>"));
+            assert_eq!(prompt.matches("<transcript>").count(), 1);
+            assert_eq!(prompt.matches("</transcript>").count(), 1);
+            assert!(prompt.contains(if language == "tr" {
+                "<transcript> ile </transcript>"
+            } else {
+                "<transcript> and </transcript>"
+            }));
+            assert!(!prompt.contains("specified below"));
+            assert!(!prompt.contains("aşağıda belirtilen"));
             assert_eq!(body["messages"][1]["content"], "<transcript>\nAtlas ayarlarını aç\n</transcript>");
         }
     }
@@ -644,7 +538,11 @@ async fn expansion_limits_and_token_budgets_follow_the_style() {
         let requests = server.received_requests().await.unwrap();
         let short: serde_json::Value = requests[0].body_json().unwrap();
         let long: serde_json::Value = requests[1].body_json().unwrap();
-        assert_eq!(short["max_tokens"], if accepts { 12288 } else { 6144 });
+        if accepts {
+            assert_eq!(short["max_tokens"], 12288);
+        } else {
+            assert!((4224..4608).contains(&short["max_tokens"].as_u64().unwrap()));
+        }
         assert_eq!(long["max_tokens"], 16384);
     }
 }
@@ -728,7 +626,7 @@ async fn expansion_keeps_the_absolute_response_guard_and_other_modes_keep_their_
     )
     .unwrap();
     let messages = [cleanup::ChatMessage { role: "user", content: "Atlas settings".into() }];
-    assert_eq!(client.clean("Atlas settings", cleanup::EN_PROMPT).await, Err(CleanupError::BadResponse));
+    assert_eq!(client.clean("Atlas settings", &english_prompt()).await, Err(CleanupError::BadResponse));
     assert_eq!(client.complete(&messages).await, Err(CleanupError::BadResponse));
     assert_eq!(client.complete_mode(&messages).await, Err(CleanupError::BadResponse));
     let requests = server.received_requests().await.unwrap();
@@ -823,20 +721,14 @@ async fn review_turkish_suffix_rewrites_keep_a_shared_stem() {
 }
 
 #[tokio::test]
-async fn review_overlap_is_only_required_for_clean_and_prompt_styles() {
-    for (id, input, answer, accepts) in [
-        ("formal", "bana hemen haber ver", "Lütfen tarafıma derhâl bildirin.", true),
-        ("casual", "bana hemen haber ver", "Çabucak bilgilendirir misin?", true),
-        ("clean", "Atlas kayıt ayarları", "Completely unrelated wording.", false),
-        ("prompt", "Atlas kayıt ayarları", "Completely unrelated wording.", false),
-        ("clean", "dökümü arşive hemen kaydet", "Completely unrelated wording.", false),
+async fn paraphrases_do_not_need_exact_word_overlap() {
+    for (id, input, answer) in [
+        ("formal", "bana hemen haber ver", "Lütfen tarafıma derhâl bildirin."),
+        ("casual", "bana hemen haber ver", "Çabucak bilgilendirir misin?"),
+        ("clean", "Görüşmeyi erteledik", "Toplantıyı öteledik."),
+        ("prompt", "keep the copies somewhere safe", "Store all duplicates securely."),
     ] {
-        let result = review_response(id, input, answer).await;
-        if accepts {
-            assert_eq!(result.unwrap(), answer);
-        } else {
-            assert_eq!(result, Err(CleanupError::BadResponse));
-        }
+        assert_eq!(review_response(id, input, answer).await.unwrap(), answer);
     }
 }
 
@@ -986,7 +878,7 @@ async fn review_frame_avoids_literal_tags_and_strips_one_sided_echoes() {
                 None,
             )
             .unwrap();
-            assert_eq!(client.clean(input, cleanup::EN_PROMPT).await.unwrap(), expected);
+            assert_eq!(client.clean(input, &english_prompt()).await.unwrap(), expected);
         }
     }
     for answer in [
@@ -996,4 +888,245 @@ async fn review_frame_avoids_literal_tags_and_strips_one_sided_echoes() {
     ] {
         assert_eq!(review_response("clean", "Atlas ayarlarını aç", answer).await.unwrap(), "Atlas ayarlarını aç.");
     }
+}
+
+#[tokio::test]
+async fn cleanup_preserves_corrected_words_and_detects_answers_that_reuse_input_words() {
+    for (style, input, answer) in [
+        ("clean", "feysbuk vatsap yutub", "Facebook, WhatsApp, YouTube."),
+        ("clean", "gıt hap kubernetis paytın", "GitHub, Kubernetes, Python."),
+        ("clean", "Git Hub and cough car", "GitHub and Kafka."),
+        ("clean", "why did the backup jobs fale", "Why did the backup jobs fail?"),
+        ("clean", "yedekleme işleri niye başarısız oldu", "Yedekleme işleri neden başarısız oldu?"),
+        ("prompt", "why did the backup jobs fail", "I'd like to know why the backup jobs failed."),
+        ("formal", "please send the report tomorrow", "Could you send me the report tomorrow?"),
+        ("clean", "Neden Atlas çalışmıyor diye sordum", "Atlas'ın neden çalışmadığını sordum."),
+    ] {
+        assert_eq!(review_response(style, input, answer).await.unwrap(), answer);
+    }
+    for style in ["clean", "formal", "casual", "prompt"] {
+        for (input, answer) in [
+            ("why did the backup jobs fail", "The backup jobs failed because their credentials had expired."),
+            (
+                "Yedekleme işleri neden başarısız oldu?",
+                "Yedekleme işleri kimlik bilgileri hatalı olduğu için başarısız oldu.",
+            ),
+            ("Please send the weekly report", "Sure, I'll send the weekly report this afternoon."),
+            ("Haftalık raporu gönderir misin?", "Elbette, haftalık raporu bugün göndereceğim."),
+        ] {
+            assert_eq!(review_response(style, input, answer).await, Err(CleanupError::BadResponse));
+        }
+    }
+}
+
+#[tokio::test]
+async fn meta_guard_compares_clauses_instead_of_banning_vocabulary() {
+    for (input, answer) in [
+        ("save a word-for-word record of the meeting", "Save a transcript of the meeting."),
+        ("open the dictionary of technical terms", "Open the technical glossary."),
+        ("the dictionary of terms lists alternate spellings", "The glossary lists alternate spellings."),
+        ("we didn't change any transcription settings", "No transcript settings were changed."),
+        ("toplantının yazılı kaydını arşivle", "Toplantı dökümünü arşivle."),
+        ("please send the transcript", "Please share the transcript."),
+        ("the transcript was not supplied. open the notes", "No transcript was provided. Open the notes."),
+        ("lütfen taslağı ve toplantı dökümünü gönderin", "Lütfen taslağı ve toplantı dökümünü paylaşın."),
+    ] {
+        assert_eq!(review_response("prompt", input, answer).await.unwrap(), answer);
+    }
+    for (input, answer) in [
+        ("Archive the meeting transcript", "Of course, please send the transcript."),
+        ("Archive the meeting transcript", "Please send the transcript."),
+        ("toplantı dökümünü arşivle", "Lütfen toplantı dökümünü paylaşın."),
+        ("archive the transcript. send the calendar", "Archive the transcript. Please send the transcript."),
+        ("the glossary is incomplete", "The glossary is incomplete. Prefer the glossary spellings."),
+        (
+            "Please send the transcript. Archive the financial transcript.",
+            "Please send the transcript. Please send the financial transcript.",
+        ),
+        ("No transcript was provided. Archive the notes.", "No transcript was provided. Please send the transcript."),
+        ("Please send the transcript. Open the report.", "Please send the transcript. The transcript is missing."),
+    ] {
+        assert_eq!(review_response("prompt", input, answer).await, Err(CleanupError::BadResponse));
+    }
+}
+
+#[tokio::test]
+async fn cleanup_preserves_dictated_wrappers_inside_echoed_framing() {
+    for (input, answer, expected) in [
+        ("\"is the meeting today\"", "\"Is the meeting today?\"", "\"Is the meeting today?\""),
+        ("\"toplantı bugün mü\"", "“Toplantı bugün mü?”", "“Toplantı bugün mü?”"),
+        ("“toplantı bugün mü”", "<transcript>“Toplantı bugün mü?”</transcript>", "“Toplantı bugün mü?”"),
+        ("“toplantı bugün mü”", "“<transcript>“Toplantı bugün mü?”</transcript>”", "“Toplantı bugün mü?”"),
+        ("'hello there'", "\x60\x60\x60text\n<transcript>'Hello there.'</transcript>\n\x60\x60\x60", "'Hello there.'"),
+        (
+            "\x60\x60\x60text\nhello there\n\x60\x60\x60",
+            "<transcript>\x60\x60\x60text\nHello there.\n\x60\x60\x60</transcript>",
+            "\x60\x60\x60text\nHello there.\n\x60\x60\x60",
+        ),
+    ] {
+        assert_eq!(review_response("clean", input, answer).await.unwrap(), expected);
+    }
+}
+
+#[test]
+fn chat_endpoints_allow_cleartext_only_for_loopback() {
+    for base_url in ["http://localhost:7777/v1", "http://127.2.3.4/v1", "http://[::1]/v1", "https://remote.example/v1"]
+    {
+        assert!(
+            CleanupClient::new(
+                CleanupConfig { base_url: base_url.into(), api_key_ref: None, ..Default::default() },
+                None,
+            )
+            .is_ok(),
+            "{base_url}"
+        );
+    }
+    for base_url in ["http://remote.example/v1", "http://192.168.0.8/v1", "http://127.example/v1", "http://[::]/v1"] {
+        assert!(
+            CleanupClient::new(
+                CleanupConfig { base_url: base_url.into(), ..Default::default() },
+                Some("synthetic-key".into()),
+            )
+            .is_err(),
+            "{base_url}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn late_provider_errors_keep_their_kind_for_cleanup_voice_and_ask() {
+    use std::time::Duration;
+    for (status, expected) in
+        [(401, CleanupError::InvalidKey), (402, CleanupError::PaymentRequired), (429, CleanupError::RateLimited)]
+    {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(status).set_delay(Duration::from_millis(1200)))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let client = CleanupClient::new(
+            CleanupConfig { base_url: server.uri(), api_key_ref: None, timeout_seconds: 2, ..Default::default() },
+            None,
+        )
+        .unwrap();
+        let messages = [cleanup::ChatMessage { role: "user", content: "some input words".into() }];
+        let system = english_prompt();
+        let (clean, voice, ask) = tokio::join!(
+            client.clean("some input words", &system),
+            client.complete_mode(&messages),
+            client.complete(&messages),
+        );
+        for result in [clean, voice, ask] {
+            assert_eq!(result, Err(expected));
+        }
+    }
+}
+
+#[tokio::test]
+async fn incomplete_response_body_does_not_repeat_a_delivered_post() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut headers = Vec::new();
+        while !headers.ends_with(b"\r\n\r\n") {
+            headers.push(stream.read_u8().await.unwrap());
+        }
+        stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n").await.unwrap();
+        stream.shutdown().await.unwrap();
+        tokio::time::timeout(Duration::from_millis(250), listener.accept()).await.is_err()
+    });
+    let client = CleanupClient::new(
+        CleanupConfig { base_url: format!("http://{address}"), api_key_ref: None, ..Default::default() },
+        None,
+    )
+    .unwrap();
+    let stats = cleanup::CleanupStats::default();
+    assert_eq!(
+        client.clean_with_stats("some input words", &english_prompt(), &stats).await,
+        Err(CleanupError::Network)
+    );
+    assert_eq!(stats.attempts(), 1);
+    assert!(server.await.unwrap());
+}
+
+#[tokio::test]
+async fn cleanup_stats_capture_headers_budget_and_guard_category() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200).set_delay(std::time::Duration::from_millis(30)).set_body_json(
+                serde_json::json!({"choices": [{"message": {"content": "Please send the transcript."}}]}),
+            ),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client =
+        CleanupClient::new(CleanupConfig { base_url: server.uri(), api_key_ref: None, ..Default::default() }, None)
+            .unwrap();
+    let stats = cleanup::CleanupStats::default();
+    assert_eq!(
+        client.clean_with_stats("Archive the meeting transcript", &english_prompt(), &stats).await,
+        Err(CleanupError::BadResponse)
+    );
+    let requests = server.received_requests().await.unwrap();
+    let body: serde_json::Value = requests[0].body_json().unwrap();
+    assert_eq!(stats.attempts(), 1);
+    assert_eq!(stats.max_tokens(), body["max_tokens"].as_u64().unwrap() as u32);
+    assert!(stats.response_headers_ms().is_some_and(|ms| ms >= 30));
+    assert_eq!(stats.guard_rejection(), "meta_reply");
+}
+
+#[tokio::test]
+async fn cleanup_post_reuses_the_warmed_connection() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn headers(stream: &mut tokio::net::TcpStream) -> String {
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\n") {
+            bytes.push(stream.read_u8().await.unwrap());
+        }
+        String::from_utf8(bytes).unwrap()
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        assert!(headers(&mut stream).await.starts_with("GET /models "));
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").await.unwrap();
+
+        let request = headers(&mut stream).await.to_ascii_lowercase();
+        assert!(request.starts_with("post /chat/completions "));
+        let length: usize =
+            request.lines().find_map(|line| line.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+        stream.read_exact(&mut vec![0; length]).await.unwrap();
+        let reply = r#"{"choices":[{"message":{"content":"Open the settings."}}]}"#;
+        stream
+            .write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).as_bytes())
+            .await
+            .unwrap();
+    });
+    let client = CleanupClient::new(
+        CleanupConfig {
+            base_url: format!("http://localhost:{}", address.port()),
+            api_key_ref: None,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        client.warm_up().await;
+        client.clean("open the settings", &english_prompt()).await
+    })
+    .await;
+    server.abort();
+    assert_eq!(result.unwrap().unwrap(), "Open the settings.");
 }
