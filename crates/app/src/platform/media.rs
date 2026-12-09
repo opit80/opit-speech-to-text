@@ -9,6 +9,8 @@ use opit_core::config::MediaMode;
 
 use super::MediaControl;
 
+const RESUME_ATTEMPTS: usize = 3;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Playback {
     Playing,
@@ -19,7 +21,7 @@ pub(super) enum Playback {
 pub(super) trait PlaybackSession {
     fn playback(&self) -> Playback;
     fn pause(&self) -> bool;
-    fn play(&self);
+    fn play(&self) -> bool;
 }
 
 pub(super) trait VolumeSession {
@@ -94,10 +96,20 @@ impl Restoration {
             return;
         }
         let mut resumed = 0;
-        for session in self.paused.drain(..) {
-            if session.playback() == Playback::Paused {
-                session.play();
-                resumed += 1;
+        // Give every player a chance before retrying a timed-out or rejected request.
+        for _ in 0..RESUME_ATTEMPTS {
+            self.paused.retain(|session| {
+                if session.playback() != Playback::Paused {
+                    return false;
+                }
+                if session.play() {
+                    resumed += 1;
+                    return false;
+                }
+                true
+            });
+            if self.paused.is_empty() {
+                break;
             }
         }
         let mut restored = 0;
@@ -109,7 +121,8 @@ impl Restoration {
                 restored += 1;
             }
         }
-        tracing::info!(resumed, restored, "released media sessions");
+        tracing::info!(resumed, restored, resume_failed = self.paused.len(), "released media sessions");
+        self.paused.clear();
     }
 }
 
@@ -227,6 +240,7 @@ mod tests {
         pauses: Rc<Cell<u32>>,
         plays: Rc<Cell<u32>>,
         refuse: bool,
+        play_failures: u32,
         panic_after_pause: bool,
         paused_signal: Option<mpsc::Sender<()>>,
     }
@@ -237,6 +251,7 @@ mod tests {
                 pauses: Default::default(),
                 plays: Default::default(),
                 refuse: false,
+                play_failures: 0,
                 panic_after_pause: false,
                 paused_signal: None,
             }
@@ -258,10 +273,28 @@ mod tests {
             assert!(!self.panic_after_pause, "synthetic media worker panic");
             true
         }
-        fn play(&self) {
+        fn play(&self) -> bool {
             self.plays.set(self.plays.get() + 1);
-            self.state.set(Playback::Playing);
+            if self.plays.get() > self.play_failures {
+                self.state.set(Playback::Playing);
+                return true;
+            }
+            false
         }
+    }
+    #[test]
+    fn failed_media_resumes_are_retried_with_a_bound() {
+        let recovering = Player { play_failures: 1, ..Player::new(Playback::Playing) };
+        let refusing = Player { play_failures: u32::MAX, ..Player::new(Playback::Playing) };
+        let backend = FakeBackend { players: vec![recovering.clone(), refusing.clone()], ..Default::default() };
+        let mut guard = Restoration::default();
+        guard.engage(&backend, MediaMode::Pause, 20, &AtomicBool::new(true));
+        guard.release();
+        guard.release();
+        assert_eq!(recovering.plays.get(), 2);
+        assert!(recovering.state.get() == Playback::Playing);
+        assert_eq!(refusing.plays.get(), 3);
+        assert!(refusing.state.get() == Playback::Paused);
     }
     #[derive(Clone)]
     struct Volume(Rc<Cell<f32>>);

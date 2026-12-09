@@ -1,27 +1,17 @@
 //! Ordered paste completion and history persistence.
 
+use super::transcription::usable_transcript;
 use super::*;
 
 impl<P: Providers> Controller<P> {
     pub(super) fn finish_transcription(
         &mut self,
         session: u64,
+        mut job: Job,
         audio: Option<Arc<PreparedAudio>>,
         result: Result<Transcript, PipelineError>,
     ) {
-        if !matches!(self.phase, Phase::Transcribing { session: current, .. } if current == session) {
-            return; // cancelled meanwhile
-        }
-        let Phase::Transcribing { mut job, cancel, .. } = mem::replace(&mut self.phase, Phase::Idle) else {
-            unreachable!("checked above")
-        };
         let lang = job.settings.lang;
-        if job.ask && *cancel.borrow() {
-            if let Some(reply) = job.text_reply.take() {
-                reply.finish(Err(ErrorKind::Cancelled));
-            }
-            return self.finish_info(lang.cancelled());
-        }
         if job.ask
             && let Err(error) = &result
         {
@@ -98,10 +88,10 @@ impl<P: Providers> Controller<P> {
             };
             return self.fail_with_message(error.into(), lang, message.into());
         }
-        if transcript.status != TranscriptStatus::Ok || transcript.text.is_empty() {
+        if !usable_transcript(&transcript) {
             self.record(&job, &transcript, audio.as_deref());
             if let Some(reply) = job.reply.take() {
-                let _ = reply.send(Ok(()));
+                let _ = reply.send(Err(ErrorKind::BadResponse));
             }
             return self.finish_info(lang.empty());
         }
@@ -112,13 +102,15 @@ impl<P: Providers> Controller<P> {
         let restore = job.history_id.is_none()
             && paste.restore_clipboard
             && (!job.ask || job.settings.config.ask.output == opit_core::ask::Output::Paste);
-        let auto_paste =
-            job.auto_paste && (!job.ask || job.settings.config.ask.output == opit_core::ask::Output::Paste);
-        let request = PasteRequest { method: paste.method, after: paste.after, restore, auto_paste };
+        let target = job.target.filter(|_| !job.ask || job.settings.config.ask.output == opit_core::ask::Output::Paste);
+        let request = PasteRequest { method: paste.method, after: paste.after, restore, target };
         let paster = self.env.paster.clone();
         let tx = self.tx.clone();
+        let started = job.started;
         tokio::task::spawn_blocking(move || {
-            let outcome = paster.paste(&text, request);
+            let outcome = paster.paste(&text, request, &|| {
+                info!(session, dispatch_ms = started.elapsed().as_millis() as u64, "text dispatched");
+            });
             let _ = tx.send(Msg::Pasted { session, outcome });
         });
         self.phase = Phase::Pasting { session, job, transcript, audio };
@@ -171,10 +163,15 @@ impl<P: Providers> Controller<P> {
             }
         }
         if let Some(error) = transcript.cleanup_error {
+            let clipboard_only = outcome == PasteOutcome::ClipboardOnly;
             let message = if job.ask {
-                lang.ask_cleanup_failed().into()
+                if clipboard_only {
+                    format!("{}. {}", lang.clipboard_only(), lang.ask_cleanup_failed())
+                } else {
+                    lang.ask_cleanup_failed().into()
+                }
             } else {
-                lang.cleanup_failed(error, matches!(outcome, PasteOutcome::ClipboardOnly))
+                lang.cleanup_failed(error, clipboard_only)
             };
             self.show(view(Tone::Warning, message, Some(WARNING_HIDE)));
         }
@@ -218,7 +215,7 @@ impl<P: Providers> Controller<P> {
             return;
         }
         if let Some(r) = self.recording.take() {
-            r.limit.abort();
+            r.limit.task.abort();
             drop(r.capture);
             drop(r.media);
             if announce {
@@ -235,36 +232,41 @@ impl<P: Providers> Controller<P> {
             }
             return;
         }
+        match &mut self.phase {
+            Phase::Idle | Phase::Persisting { .. } | Phase::Pasting { .. } => return,
+            Phase::Transcribing { job, cancel, skip_cleanup, cleaning, asking, .. } => {
+                if announce && *cleaning && job.voice.is_none() && !job.ask {
+                    // The worker may have finished cleanup and queued its result already.
+                    skip_cleanup.send_replace(true);
+                    *cleaning = false;
+                    self.show_progress();
+                    self.set_state(DictationState::Transcribing);
+                    return;
+                }
+                cancel.send_replace(true);
+                if *asking {
+                    // Let Ask stop its CLI process or reject its already-queued answer.
+                    return;
+                }
+            }
+            Phase::Salvaging { .. } => {}
+        }
         let lang = match mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::Idle => return,
-            pasting @ Phase::Pasting { .. } => {
-                self.phase = pasting; // Ctrl+V is already on its way
-                return;
+            Phase::Transcribing { session, task, job, retry_audio, .. } => {
+                task.abort();
+                info!(session, "transcription cancelled");
+                if announce && let Some(audio) = retry_audio {
+                    self.persist_or_finish(session, job, Some(audio), Err(PipelineError::RetryCancelled), false);
+                    return;
+                }
+                job.settings.lang
             }
             Phase::Salvaging { session, settings, task } => {
                 task.abort();
                 info!(session, "cancelled after the microphone was lost");
                 settings.lang
             }
-            Phase::Transcribing { session, task, job, cancel, progress, cleaning, asking } => {
-                if announce && cleaning && job.voice.is_none() && !job.ask {
-                    // Retain the skip even if the completed worker has dropped its receiver.
-                    cancel.send_replace(true);
-                    self.phase = Phase::Transcribing { session, task, job, cancel, progress, cleaning: false, asking };
-                    self.show_progress();
-                    self.set_state(DictationState::Transcribing);
-                    return;
-                }
-                if progress.is_some() || asking {
-                    let _ = cancel.send(true);
-                    self.phase = Phase::Transcribing { session, task, job, cancel, progress, cleaning, asking };
-                    return;
-                }
-                let _ = cancel.send(true);
-                task.abort();
-                info!(session, "transcription cancelled");
-                job.settings.lang
-            }
+            _ => unreachable!("checked above"),
         };
         if announce {
             self.play(Sound::Cancel);
@@ -282,7 +284,7 @@ pub(super) struct HistoryContext {
     pub(super) voice: Option<VoiceContext>,
 }
 
-/// Dictation failure audio ignores save_audio, but obeys history.enabled at the worker call site.
+/// Dictation failure audio ignores save_audio, but obeys history.enabled at the call site.
 /// A History retry replaces its existing row before any clipboard operation.
 pub(super) async fn save_transcription(
     history: Arc<dyn HistorySink>,

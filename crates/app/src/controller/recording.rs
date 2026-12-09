@@ -47,7 +47,7 @@ impl<P: Providers> Controller<P> {
                     cleanup_style: effective_style(&settings),
                     settings,
                     started: Instant::now(),
-                    auto_paste: self.env.paster.can_auto_paste(),
+                    target: self.env.paster.current_target(),
                     history_id: None,
                     reply: None,
                 },
@@ -116,7 +116,11 @@ impl<P: Providers> Controller<P> {
             self.show(view(Tone::Warning, self.env.settings.current().lang.queue_full(), Some(INFO_HIDE)));
             return;
         }
+        let target = if mode == VoiceMode::Edit { self.env.paster.current_target() } else { None };
         let settings = self.dictation_settings();
+        if target.is_some() && self.env.paster.current_target() != target {
+            return self.fail_with_message(ErrorKind::Rejected, settings.lang, settings.lang.selection_failed().into());
+        }
         self.session += 1;
         self.retry = None;
         let session = self.session;
@@ -139,18 +143,18 @@ impl<P: Providers> Controller<P> {
             let profile = config.active_profile().ok_or(VoiceStartError::Connection)?;
             let primary = providers.client(profile).map_err(VoiceStartError::Setup)?;
             let fallback = config.fallback_for(profile).and_then(|p| providers.client(p).ok());
-            let selection = if mode == VoiceMode::Edit {
-                paster.read_selection().map_err(VoiceStartError::Selection)?
-            } else {
-                None
-            };
+            let selection = target
+                .map(|target| paster.read_selection(target))
+                .transpose()
+                .map_err(VoiceStartError::Selection)?
+                .flatten();
             if worker_cancelled.load(Ordering::Relaxed) {
                 return Err(VoiceStartError::Connection);
             }
             let started =
                 mic.start(config.recording.microphone.as_deref(), sink).map_err(|_| VoiceStartError::Microphone)?;
             Ok(VoicePrepared {
-                voice: VoiceContext { mode, selection, source_text: None, instruction: None, client },
+                voice: VoiceContext { mode, target, selection, source_text: None, instruction: None, client },
                 clients: Clients { primary, fallback },
                 started,
             })
@@ -317,14 +321,24 @@ impl<P: Providers> Controller<P> {
     }
 
     pub(super) fn style_changed(&mut self, style: CleanupStyle) {
+        self.style_toast = None;
         if let Some(recording) = self.recording.as_mut() {
             if recording.voice.is_none() {
                 recording.cleanup_style = style;
             }
             self.show_recording();
+        } else if self.preparing.is_some() || !matches!(self.phase, Phase::Idle) {
+            let deadline = tokio::time::Instant::now() + STYLE_TOAST_HIDE;
+            self.style_toast = Some((deadline, style));
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep_until(deadline).await;
+                let _ = tx.send(Msg::StyleToastExpired(deadline));
+            });
+            self.show_progress();
         } else {
             let lang = self.env.settings.current().lang;
-            self.show(view(Tone::Neutral, lang.style_name(&style), Some(Duration::from_millis(1500))));
+            self.show(view(Tone::Neutral, lang.style_name(&style), Some(STYLE_TOAST_HIDE)));
         }
     }
 
@@ -396,7 +410,7 @@ impl<P: Providers> Controller<P> {
         }
 
         let max = Duration::from_secs(u64::from(settings.config.recording.max_seconds));
-        let limit = self.arm_limit(session, max);
+        let limit = Self::arm_limit(&self.tx, session, tokio::time::Instant::now() + max, 0);
 
         let label = if let Some(voice) = &voice {
             match voice.mode {
@@ -443,7 +457,6 @@ impl<P: Providers> Controller<P> {
             limit,
             label,
             remaining: max,
-            resumed_at: tokio::time::Instant::now(),
             paused: false,
             level: 0.0,
         });
@@ -466,9 +479,16 @@ impl<P: Providers> Controller<P> {
     }
 
     pub(super) fn stop(&mut self, auto_paste: bool) {
+        let started = Instant::now();
         let Some(r) = self.recording.take() else { return };
-        r.limit.abort();
-        let auto_paste = auto_paste && self.env.paster.can_auto_paste();
+        r.limit.task.abort();
+        let target = if !auto_paste {
+            None
+        } else if let Some(voice) = r.voice.as_ref().filter(|voice| voice.mode == VoiceMode::Edit) {
+            voice.target
+        } else {
+            self.env.paster.current_target()
+        };
         let recording = r.capture.finish();
         let live = r.live.map(live::LiveRecording::stop);
         drop(r.media);
@@ -482,8 +502,8 @@ impl<P: Providers> Controller<P> {
                 paste: r.paste,
                 cleanup_style: r.cleanup_style,
                 settings: r.settings,
-                started: Instant::now(),
-                auto_paste,
+                started,
+                target,
                 history_id: None,
                 reply: None,
             },
@@ -511,7 +531,7 @@ impl<P: Providers> Controller<P> {
             CaptureEvent::Failed(reason) => {
                 warn!(session, %reason, "microphone stopped during recording");
                 let r = self.recording.take().unwrap();
-                r.limit.abort();
+                r.limit.task.abort();
                 if r.ask || r.voice.is_some() {
                     if let Some(reply) = r.text_reply {
                         reply.finish(Err(ErrorKind::Microphone));
@@ -537,7 +557,7 @@ impl<P: Providers> Controller<P> {
                         cleanup_style: r.cleanup_style,
                         settings: r.settings,
                         started: Instant::now(),
-                        auto_paste: false,
+                        target: None,
                         history_id: None,
                         reply: None,
                     },
@@ -549,29 +569,37 @@ impl<P: Providers> Controller<P> {
         }
     }
 
-    pub(super) fn arm_limit(&self, session: u64, remaining: Duration) -> AbortHandle {
-        let tx = self.tx.clone();
-        let deadline = tokio::time::Instant::now() + remaining;
-        tokio::spawn(async move {
+    pub(super) fn arm_limit(
+        tx: &mpsc::UnboundedSender<Msg>,
+        session: u64,
+        deadline: tokio::time::Instant,
+        generation: u64,
+    ) -> RecordingLimit {
+        let tx = tx.clone();
+        let task = tokio::spawn(async move {
             tokio::time::sleep_until(deadline).await;
-            let _ = tx.send(Msg::LimitReached { session });
+            let _ = tx.send(Msg::LimitReached { session, generation });
         })
-        .abort_handle()
+        .abort_handle();
+        RecordingLimit { task, deadline, generation }
+    }
+
+    pub(super) fn rearm_limit(tx: &mpsc::UnboundedSender<Msg>, r: &mut ActiveRecording<P::Client>) {
+        r.limit.task.abort();
+        let deadline = tokio::time::Instant::now() + r.remaining;
+        r.limit = Self::arm_limit(tx, r.session, deadline, r.limit.generation + 1);
     }
 
     pub(super) fn pause_resume(&mut self) {
         let Some(r) = self.recording.as_mut() else { return };
-        r.limit.abort();
         if !r.paused {
-            r.remaining = r.remaining.saturating_sub(r.resumed_at.elapsed());
+            r.limit.task.abort();
+            r.remaining = r.limit.deadline.saturating_duration_since(tokio::time::Instant::now());
         }
         r.paused = !r.paused;
         r.capture.set_paused(r.paused);
-        r.resumed_at = tokio::time::Instant::now();
         if !r.paused {
-            let (session, remaining) = (r.session, r.remaining);
-            let limit = self.arm_limit(session, remaining);
-            self.recording.as_mut().unwrap().limit = limit;
+            Self::rearm_limit(&self.tx, r);
         }
         self.show_recording();
         self.set_state(DictationState::Recording);

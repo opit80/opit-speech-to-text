@@ -41,8 +41,8 @@ use transcription::prepare_off_thread;
 use crate::i18n::Lang;
 use crate::platform::{
     Capture, CaptureEvent, CaptureSink, ForegroundApp, Hotkey, HotkeyEvent, HotkeySink, MediaControl, MediaGuard,
-    Microphone, Overlay, OverlayAction, OverlaySink, PasteOutcome, PasteRequest, Paster, SecretError, SelectionError,
-    Sound, Sounds, Started, Tone,
+    Microphone, Overlay, OverlayAction, OverlaySink, PasteOutcome, PasteRequest, PasteTarget, Paster, SecretError,
+    SelectionError, Sound, Sounds, Started, Tone,
 };
 use crate::settings::{Settings, SettingsHandle};
 
@@ -52,6 +52,7 @@ const CANCEL_HIDE: Duration = Duration::from_millis(1_000);
 const WARNING_HIDE: Duration = Duration::from_secs(5);
 const ERROR_HIDE: Duration = Duration::from_secs(5);
 const ERROR_WITH_BUTTON_HIDE: Duration = Duration::from_secs(8);
+const STYLE_TOAST_HIDE: Duration = Duration::from_millis(1500);
 const MAX_WAITING: usize = 3;
 
 /// Builds provider clients for profiles. The real implementation caches one HTTP client
@@ -145,6 +146,7 @@ pub enum Msg {
     },
     VoiceReady(u64),
     StyleChanged(CleanupStyle),
+    StyleToastExpired(tokio::time::Instant),
     StyleSaved {
         generation: u64,
         style: Option<CleanupStyle>,
@@ -197,7 +199,10 @@ pub enum Msg {
         session: u64,
         progress: Option<RetryWait>,
     },
-    HistoryStored(i64),
+    RetryAudio {
+        session: u64,
+        audio: Arc<PreparedAudio>,
+    },
     Cleaning {
         session: u64,
     },
@@ -210,6 +215,7 @@ pub enum Msg {
     },
     LimitReached {
         session: u64,
+        generation: u64,
     },
     /// The microphone was lost mid-recording; what the prepare step made of the audio so far.
     Salvaged {
@@ -222,11 +228,13 @@ pub enum Msg {
         result: Result<Transcript, PipelineError>,
         /// Rules-applied text, retained until the controller accepts cleanup.
         cleanup_input: Option<String>,
+        voice_input: Option<String>,
     },
-    RetrySaved {
+    TranscriptionSaved {
         session: u64,
-        audio: Option<Arc<PreparedAudio>>,
+        audio: Arc<PreparedAudio>,
         result: Result<Transcript, PipelineError>,
+        stored_id: Option<i64>,
     },
     Pasted {
         session: u64,
@@ -280,6 +288,7 @@ pub fn run<P: Providers>(
         style_generation: 0,
         pending_style: None,
         style_fallback: None,
+        style_toast: None,
         #[cfg(target_os = "linux")]
         session_state: handle.session_state.clone(),
     };
@@ -310,6 +319,7 @@ impl VoiceMode {
 #[derive(Clone)]
 struct VoiceContext {
     mode: VoiceMode,
+    target: Option<PasteTarget>,
     selection: Option<String>,
     source_text: Option<String>,
     instruction: Option<String>,
@@ -348,7 +358,7 @@ struct Job {
     cleanup_style: CleanupStyle,
     /// When the user stopped recording (or pressed "Try again"); latency is measured from here.
     started: Instant,
-    auto_paste: bool,
+    target: Option<PasteTarget>,
     history_id: Option<i64>,
     reply: Option<oneshot::Sender<Result<(), ErrorKind>>>,
 }
@@ -372,12 +382,23 @@ struct ActiveRecording<C> {
     paste: PasteConfig,
     cleanup_style: CleanupStyle,
     clients: Clients<C>,
-    limit: AbortHandle,
+    limit: RecordingLimit,
     remaining: Duration,
-    resumed_at: tokio::time::Instant,
     paused: bool,
     level: f32,
     label: &'static str,
+}
+
+struct RecordingLimit {
+    task: AbortHandle,
+    deadline: tokio::time::Instant,
+    generation: u64,
+}
+
+impl RecordingLimit {
+    fn is_due(&self, generation: u64) -> bool {
+        self.generation == generation && tokio::time::Instant::now() >= self.deadline
+    }
 }
 
 struct Pending<C> {
@@ -402,9 +423,17 @@ enum Phase {
         job: Job,
         task: AbortHandle,
         cancel: watch::Sender<bool>,
+        skip_cleanup: watch::Sender<bool>,
+        retry_audio: Option<Arc<PreparedAudio>>,
         progress: Option<RetryWait>,
         cleaning: bool,
         asking: bool,
+    },
+    /// The accepted result is being stored. A successful History retry proceeds to clipboard delivery.
+    Persisting {
+        session: u64,
+        job: Job,
+        cleaning: bool,
     },
     Pasting {
         session: u64,
@@ -444,6 +473,7 @@ struct Controller<P: Providers> {
     style_generation: u64,
     pending_style: Option<PendingStyle>,
     style_fallback: Option<CleanupStyle>,
+    style_toast: Option<(tokio::time::Instant, CleanupStyle)>,
 }
 
 impl<P: Providers> Controller<P> {
@@ -465,7 +495,7 @@ impl<P: Providers> Controller<P> {
                     preparing.cancelled.store(true, Ordering::Relaxed);
                 }
                 if let Some(r) = self.recording.take() {
-                    r.limit.abort();
+                    r.limit.task.abort();
                 }
                 self.waiting.clear();
                 self.cancel(false);
@@ -529,6 +559,14 @@ impl<P: Providers> Controller<P> {
                 }
             }
             Msg::StyleSaved { generation, style } => self.style_saved(generation, style),
+            Msg::StyleToastExpired(deadline) => {
+                if self.style_toast.as_ref().is_some_and(|(current, _)| *current == deadline) {
+                    self.style_toast = None;
+                    if self.preparing.is_some() || !matches!(self.phase, Phase::Idle) {
+                        self.show_progress();
+                    }
+                }
+            }
             Msg::TestAsk { config, reply } => {
                 let before = self.session;
                 self.ask(Some(opit_core::ask::TEST_REQUEST.into()), Some(reply));
@@ -554,9 +592,10 @@ impl<P: Providers> Controller<P> {
             Msg::Ask { text, reply } => self.ask(text, reply),
             Msg::AskFailed { session, kind } => {
                 if matches!(self.phase, Phase::Transcribing { session: current, .. } if current == session) {
-                    let Phase::Transcribing { mut job, .. } = mem::replace(&mut self.phase, Phase::Idle) else {
+                    let Phase::Transcribing { mut job, cancel, .. } = mem::replace(&mut self.phase, Phase::Idle) else {
                         unreachable!()
                     };
+                    let kind = if *cancel.borrow() { ErrorKind::Cancelled } else { kind };
                     if let Some(reply) = job.text_reply.take() {
                         reply.finish(Err(kind));
                     }
@@ -612,12 +651,8 @@ impl<P: Providers> Controller<P> {
                         config.recording.max_seconds = seconds;
                         r.settings =
                             Arc::new(Settings { config, rules: r.settings.rules.clone(), lang: r.settings.lang });
-                        r.limit.abort();
                         r.remaining = Duration::from_secs(u64::from(seconds));
-                        let session = r.session;
-                        let remaining = r.remaining;
-                        let limit = self.arm_limit(session, remaining);
-                        self.recording.as_mut().unwrap().limit = limit;
+                        Self::rearm_limit(&self.tx, r);
                         self.show_recording();
                     } else {
                         reply.finish(Err(ErrorKind::Rejected));
@@ -641,7 +676,6 @@ impl<P: Providers> Controller<P> {
                     self.set_state(DictationState::Cleaning);
                 }
             }
-            Msg::HistoryStored(id) => self.env.events.history_added(id),
             Msg::RetryProgress { session, progress } => {
                 if let Phase::Transcribing { session: active, progress: current, .. } = &mut self.phase
                     && *active == session
@@ -651,24 +685,41 @@ impl<P: Providers> Controller<P> {
                     self.set_state(DictationState::Transcribing);
                 }
             }
+            Msg::RetryAudio { session, audio } => {
+                if let Phase::Transcribing { session: active, retry_audio, .. } = &mut self.phase
+                    && *active == session
+                {
+                    *retry_audio = Some(audio);
+                }
+            }
             Msg::Overlay(OverlayAction::OpenSettings) => self.env.events.open_settings(),
             Msg::Hotkey(event) => self.on_hotkey(event),
             Msg::Capture { session, event } => self.on_capture(session, event),
-            Msg::LimitReached { session } => {
+            Msg::LimitReached { session, generation } => {
                 if self
                     .recording
                     .as_ref()
-                    .is_some_and(|r| r.session == session && !r.paused && r.resumed_at.elapsed() >= r.remaining)
+                    .is_some_and(|r| r.session == session && !r.paused && r.limit.is_due(generation))
                 {
                     info!(session, "recording limit reached; sending");
                     self.stop(true);
                 }
             }
             Msg::Salvaged { session, result } => self.on_salvaged(session, result),
-            Msg::Transcribed { session, audio, result, cleanup_input } => {
-                self.on_transcribed(session, audio, result, cleanup_input)
+            Msg::Transcribed { session, audio, result, cleanup_input, voice_input } => {
+                self.on_transcribed(session, audio, result, cleanup_input, voice_input)
             }
-            Msg::RetrySaved { session, audio, result } => self.finish_transcription(session, audio, result),
+            Msg::TranscriptionSaved { session, audio, result, stored_id } => {
+                if matches!(self.phase, Phase::Persisting { session: current, .. } if current == session) {
+                    let Phase::Persisting { job, .. } = mem::replace(&mut self.phase, Phase::Idle) else {
+                        unreachable!("checked above")
+                    };
+                    if let Some(id) = stored_id {
+                        self.env.events.history_added(id);
+                    }
+                    self.finish_transcription(session, job, Some(audio), result);
+                }
+            }
             Msg::Pasted { session, outcome } => self.on_pasted(session, outcome),
             Msg::HoldForUpdate(reply) => {
                 let idle = self.is_idle();
@@ -780,8 +831,10 @@ impl<P: Providers> Controller<P> {
                 Phase::Idle => DictationState::Idle,
                 Phase::Salvaging { .. } => DictationState::Transcribing,
                 Phase::Transcribing { asking: true, .. } => DictationState::Asking,
-                Phase::Transcribing { cleaning: true, .. } => DictationState::Cleaning,
-                Phase::Transcribing { .. } => DictationState::Transcribing,
+                Phase::Transcribing { cleaning: true, .. } | Phase::Persisting { cleaning: true, .. } => {
+                    DictationState::Cleaning
+                }
+                Phase::Transcribing { .. } | Phase::Persisting { .. } => DictationState::Transcribing,
                 Phase::Pasting { .. } => DictationState::Pasting,
             }
         };

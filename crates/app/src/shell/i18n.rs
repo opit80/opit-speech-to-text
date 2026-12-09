@@ -186,12 +186,13 @@ impl Lang {
         } else {
             self.error(error.into())
         };
-        let destination = if clipboard_only {
-            self.pick("Original text on clipboard", "Özgün metin panoda")
+        let failed = self.pick("Cleanup failed", "Düzenleme başarısız");
+        if clipboard_only {
+            format!("{}. {failed}: {reason}", self.clipboard_only())
         } else {
-            self.pick("Original text pasted", "Özgün metin yapıştırıldı")
-        };
-        format!("{}: {reason}. {destination}", self.pick("Cleanup failed", "Düzenleme başarısız"))
+            let destination = self.pick("Original text pasted", "Özgün metin yapıştırıldı");
+            format!("{failed}: {reason}. {destination}")
+        }
     }
 
     pub fn transcribing(self) -> &'static str {

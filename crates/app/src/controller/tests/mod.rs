@@ -263,6 +263,43 @@ async fn style_hotkeys_persist_in_order_and_switch_the_recording_before_stop() {
 }
 
 #[tokio::test]
+async fn style_change_during_cleanup_keeps_the_progress_overlay_visible() {
+    let gate = Arc::new(TranscriptionDeliveryGate { completed: Semaphore::new(0), deliver: Semaphore::new(0) });
+    let mut h = harness_with_delivery_gate(AppConfig::default(), Some(gate.clone()));
+    h.script("groq", vec![Ok("a synthetic phrase")]);
+    h.hotkey(HotkeyEvent::ComboDown);
+    h.hotkey(HotkeyEvent::ComboDown);
+    h.expect(&[Recording, Transcribing]).await;
+    gate.wait_until_completed().await;
+    h.send(Msg::Cleaning { session: 1 });
+    h.wait_for(|s| s.state == DictationState::Cleaning).await;
+    tokio::time::pause();
+    let style = h.settings.current().config.cleanup.style("formal").unwrap().clone();
+    let style_name = Lang::En.style_name(&style);
+    h.send(Msg::StyleChanged(style));
+    let _ = h.handle.control(ControlAction::Pause).await;
+    let view = h.overlay.last();
+    assert!(view.text.contains(Lang::En.cleaning_skippable()));
+    assert!(view.text.contains(&style_name));
+    assert!(view.hide_after.is_none());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let view = h.overlay.last();
+            assert!(view.hide_after.is_none());
+            if view.text == Lang::En.cleaning_skippable() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("style notice did not expire");
+    tokio::time::resume();
+    gate.deliver.add_permits(1);
+    h.wait_for(|s| s.state == Idle).await;
+}
+
+#[tokio::test]
 async fn blocked_style_save_does_not_delay_lifecycle_or_media_release() {
     for end in ["stop", "escape", "shutdown", "limit"] {
         let mut h = harness(AppConfig::default());
@@ -294,7 +331,7 @@ async fn blocked_style_save_does_not_delay_lifecycle_or_media_release() {
                 let session = h.overlay.last().recording.unwrap().session;
                 tokio::time::pause();
                 tokio::time::advance(Duration::from_secs(181)).await;
-                h.send(Msg::LimitReached { session });
+                h.send(Msg::LimitReached { session, generation: 0 });
                 let _ =
                     tokio::time::timeout(Duration::from_secs(1), h.handle.control(ControlAction::Pause)).await.unwrap();
                 tokio::time::resume();
@@ -617,7 +654,7 @@ async fn paste_method_and_after_are_snapshotted_at_start_and_type_leaves_clipboa
         h.expect(&[Transcribing, Pasting, Idle]).await;
         assert_eq!(
             *h.paster.requests.lock().unwrap(),
-            [PasteRequest { method, after: PasteAfter::CtrlEnter, restore: true, auto_paste: true }]
+            [PasteRequest { method, after: PasteAfter::CtrlEnter, restore: true, target: h.paster.current_target() }]
         );
         assert_eq!(*h.paster.after_keys.lock().unwrap(), [PasteAfter::CtrlEnter]);
         if method == PasteMethod::Type {
@@ -713,9 +750,14 @@ async fn queued_jobs_keep_their_own_paste_settings_and_order() {
                 method: PasteMethod::ShiftInsert,
                 after: PasteAfter::Enter,
                 restore: false,
-                auto_paste: true
+                target: h.paster.current_target(),
             },
-            PasteRequest { method: PasteMethod::Type, after: PasteAfter::CtrlEnter, restore: false, auto_paste: true },
+            PasteRequest {
+                method: PasteMethod::Type,
+                after: PasteAfter::CtrlEnter,
+                restore: false,
+                target: h.paster.current_target(),
+            },
         ]
     );
     assert_eq!(*h.paster.clipboard_writes.lock().unwrap(), ["first "]);
@@ -930,6 +972,7 @@ struct Saved {
 #[derive(Default)]
 struct FakeHistory {
     saved: Mutex<Vec<Saved>>,
+    replace_gate: Mutex<Option<Arc<StyleSaveGate>>>,
 }
 
 impl FakeHistory {
@@ -966,6 +1009,14 @@ impl HistorySink for FakeHistory {
     }
 
     fn replace(&self, id: i64, entry: &NewDictation<'_>, keep_audio: bool) -> Result<(), String> {
+        let gate = self.replace_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            let mut released = gate.released.lock().unwrap();
+            gate.entered.add_permits(1);
+            while !*released {
+                released = gate.wake.wait(released).unwrap();
+            }
+        }
         let mut saved = self.saved.lock().unwrap();
         let row = saved.get_mut((id - 1) as usize).ok_or("missing history row")?;
         row.profile_id = entry.profile_id.into();
@@ -1543,6 +1594,28 @@ async fn a_patient_wait_keeps_queued_pastes_in_order() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn escape_after_a_retry_wait_expires_keeps_the_audio_and_rejects_its_queued_result() {
+    let gate = Arc::new(TranscriptionDeliveryGate { completed: Semaphore::new(0), deliver: Semaphore::new(0) });
+    let mut h = harness_with_delivery_gate(AppConfig::default(), Some(gate.clone()));
+    h.script("groq", vec![Err(ProviderError::Timeout), Err(ProviderError::Timeout), Ok("queued transcript")]);
+    h.hotkey(HotkeyEvent::ComboDown);
+    h.hotkey(HotkeyEvent::ComboDown);
+    h.wait_for(|s| s.retry_wait.is_some()).await;
+    tokio::time::advance(Duration::from_secs(10)).await;
+    gate.wait_until_completed().await;
+    h.hotkey(HotkeyEvent::Escape);
+    let _ = h.handle.control(ControlAction::Pause).await;
+    gate.deliver.add_permits(1);
+    h.wait_for(|s| s.state == Idle).await;
+    assert!(h.handle.status().can_retry);
+    assert!(h.paster.texts().is_empty());
+    let saved = h.history.entries();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].error_code.as_deref(), Some("cancelled"));
+    assert!(saved[0].has_audio);
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancelling_a_wait_with_history_disabled_keeps_only_memory() {
     let mut config = AppConfig::default();
     config.history.enabled = false;
@@ -1594,6 +1667,48 @@ async fn history_retry_replaces_the_row_and_copies_once_without_pasting_or_resto
     assert_eq!(*h.paster.clipboard_writes.lock().unwrap(), ["Twelve items "]);
     assert!(h.paster.typed.lock().unwrap().is_empty());
     assert!(h.paster.after_keys.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unusable_history_retry_keeps_the_failed_row_and_audio() {
+    for output in ["   ", "Thanks for watching."] {
+        let mut h = harness(AppConfig::default());
+        h.script("groq", vec![Err(ProviderError::Unauthorized(401)), Ok(output)]);
+        h.send(Msg::Toggle);
+        h.send(Msg::Stop);
+        h.wait_for(|s| s.state == Idle).await;
+        let failed = h.history.entries();
+        assert!(failed[0].has_audio);
+
+        let audio = Arc::new(PreparedAudio { samples: vec![0.1; 16_000], audio_ms: 1000, speech_ms: 1000 });
+        let (reply, answer) = oneshot::channel();
+        h.send(Msg::RetryHistory { id: 1, audio, reply });
+        assert_eq!(answer.await.unwrap(), Err(ErrorKind::BadResponse));
+        assert_eq!(h.history.entries(), failed, "retry output {output:?}");
+        assert!(h.paster.texts().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn escape_cannot_interrupt_the_clipboard_handoff_after_history_retry_commits() {
+    let mut h = harness(AppConfig::default());
+    h.script("groq", vec![Err(ProviderError::Unauthorized(401)), Ok("recovered text")]);
+    h.send(Msg::Toggle);
+    h.send(Msg::Stop);
+    h.wait_for(|s| s.state == Idle).await;
+    let gate =
+        Arc::new(StyleSaveGate { released: Mutex::new(false), wake: Condvar::new(), entered: Semaphore::new(0) });
+    *h.history.replace_gate.lock().unwrap() = Some(gate.clone());
+    let release = BlockedStyleSave(gate.clone());
+    let audio = Arc::new(PreparedAudio { samples: vec![0.1; 16_000], audio_ms: 1000, speech_ms: 1000 });
+    let (reply, answer) = oneshot::channel();
+    h.send(Msg::RetryHistory { id: 1, audio, reply });
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.acquire()).await.unwrap().unwrap().forget();
+    h.handle.control(ControlAction::Cancel).await.unwrap();
+    drop(release);
+    assert_eq!(answer.await.unwrap(), Ok(()));
+    assert_eq!(*h.paster.clipboard_writes.lock().unwrap(), ["recovered text "]);
+    assert_eq!(h.history.entries()[0].text, "recovered text");
 }
 
 #[tokio::test]
@@ -1894,6 +2009,22 @@ async fn the_recording_limit_sends_automatically() {
     tokio::time::advance(Duration::from_secs(10)).await;
     h.expect(&[Transcribing, Pasting, Idle]).await;
     assert_eq!(h.paster.texts(), ["uzun kayıt "]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_recording_limit_uses_its_timer_deadline_and_rejects_older_arms() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    let limit = Controller::<TestProviders>::arm_limit(&tx, 1, deadline, 2);
+    assert!(!limit.is_due(2));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let Some(Msg::LimitReached { session, generation }) = rx.recv().await else {
+        panic!("recording limit did not fire");
+    };
+    assert_eq!(session, 1);
+    assert_eq!(generation, 2);
+    assert!(limit.is_due(generation));
+    assert!(!limit.is_due(generation - 1));
 }
 
 #[tokio::test]
@@ -2346,6 +2477,32 @@ async fn push_to_talk_starts_while_transcribing_and_snapshots_stop_focus() {
 }
 
 #[tokio::test]
+async fn switching_foreground_or_focused_control_after_stop_only_copies() {
+    for switch_window in [true, false] {
+        let mut config = AppConfig::default();
+        config.paste.method = PasteMethod::Type;
+        config.paste.after = PasteAfter::CtrlEnter;
+        let mut h = harness(config);
+        h.script("groq", vec![Ok("sample transcript")]);
+        h.providers.gate.forget_permits(1_000);
+        h.hotkey(HotkeyEvent::ComboDown);
+        h.hotkey(HotkeyEvent::ComboDown);
+        h.expect(&[Recording, Transcribing]).await;
+        if switch_window {
+            h.paster.target_window.store(2, SeqCst);
+        } else {
+            h.paster.focused_control.store(2, SeqCst);
+        }
+        h.providers.gate.add_permits(1);
+        h.expect(&[Pasting, Idle]).await;
+        assert_eq!(*h.paster.clipboard_writes.lock().unwrap(), ["sample transcript "]);
+        assert!(h.paster.typed.lock().unwrap().is_empty());
+        assert!(h.paster.after_keys.lock().unwrap().is_empty());
+        assert_eq!(h.overlay.last().text, Lang::En.clipboard_only());
+    }
+}
+
+#[tokio::test]
 async fn recording_continues_while_paste_and_restore_are_blocked() {
     let mut h = harness(AppConfig::default());
     h.script("groq", vec![Ok("first"), Ok("second")]);
@@ -2417,7 +2574,7 @@ async fn ask_text_and_voice_share_the_queue_and_save_request_answer_and_agent() 
                 method: PasteMethod::Type,
                 after: PasteAfter::Enter,
                 restore: inserts,
-                auto_paste: inserts,
+                target: h.paster.current_target().filter(|_| inserts),
             }]
         );
         if inserts {
@@ -2461,6 +2618,35 @@ async fn escape_during_ask_cancels_without_paste_or_dictation_retry() {
     assert!(h.paster.texts().is_empty());
     assert!(!h.handle.status().can_retry);
     h.send(Msg::Shutdown);
+}
+
+#[tokio::test]
+async fn escape_rejects_an_ask_answer_already_queued_by_the_worker() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "choices": [{"message": {"content": "synthetic answer"}, "finish_reason": "stop"}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut config = AppConfig::default();
+    config.ask.base_url = server.uri();
+    config.ask.api_key_ref = None;
+    let gate = Arc::new(TranscriptionDeliveryGate { completed: Semaphore::new(0), deliver: Semaphore::new(0) });
+    let mut h = harness_with_delivery_gate(config, Some(gate.clone()));
+    let (reply, answer) = oneshot::channel();
+    h.send(Msg::Ask { text: Some("synthetic request".into()), reply: Some(reply) });
+    h.wait_for(|s| s.state == DictationState::Asking).await;
+    gate.wait_until_completed().await;
+    h.handle.control(ControlAction::Cancel).await.unwrap();
+    gate.deliver.add_permits(1);
+    assert_eq!(answer.await.unwrap(), Err(ErrorKind::Cancelled));
+    h.wait_for(|s| s.state == Idle).await;
+    assert!(h.paster.texts().is_empty());
+    assert!(h.history.entries().is_empty());
 }
 
 #[tokio::test]
@@ -2625,6 +2811,24 @@ async fn voice_edit_with_or_without_selection_uses_connection_and_saves_original
         assert_eq!(user["instruction"], "make this polite please");
         assert_eq!(*h.media.calls.lock().unwrap(), [Some((opit_core::config::MediaMode::Duck, 50)), None]);
     }
+}
+
+#[tokio::test]
+async fn voice_edit_uses_the_selection_target_even_if_focus_changes_before_stop() {
+    let (_server, mut h) = voice_harness(200, "Requested result").await;
+    let mut config = h.settings.current().config.clone();
+    config.paste.after = PasteAfter::Enter;
+    h.settings.replace(settings(config));
+    *h.paster.selection.lock().unwrap() = Some("Original selection".into());
+    h.script("groq", vec![Ok("change the selection")]);
+    h.hotkey(HotkeyEvent::Edit);
+    h.expect(&[Transcribing, Recording]).await;
+    h.paster.target_window.store(2, SeqCst);
+    h.hotkey(HotkeyEvent::Edit);
+    h.expect(&[Transcribing, DictationState::Cleaning, Pasting, Idle]).await;
+    assert_eq!(*h.paster.clipboard_writes.lock().unwrap(), ["Requested result "]);
+    assert!(h.paster.after_keys.lock().unwrap().is_empty());
+    assert_eq!(h.overlay.last().text, Lang::En.clipboard_only());
 }
 
 #[tokio::test]

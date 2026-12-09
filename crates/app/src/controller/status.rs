@@ -150,7 +150,8 @@ impl Default for DictationStatus {
 impl<P: Providers> Controller<P> {
     pub(super) fn show_progress(&self) {
         let lang = self.env.settings.current().lang;
-        let text = match &self.phase {
+        let mut text = match &self.phase {
+            _ if self.preparing.is_some() => lang.voice_preparing().into(),
             Phase::Transcribing { asking: true, job, .. } => {
                 job.settings.lang.asking(job.settings.config.ask.agent.name(), job.started.elapsed().as_secs())
             }
@@ -158,9 +159,15 @@ impl<P: Providers> Controller<P> {
                 lang.cleaning_skippable().into()
             }
             Phase::Transcribing { cleaning: true, .. } => lang.cleaning().into(),
+            Phase::Persisting { cleaning: true, .. } => lang.cleaning().into(),
             Phase::Transcribing { progress: Some(progress), .. } => lang.retry_wait(*progress),
             _ => lang.transcribing().into(),
         };
+        if let Some((deadline, style)) = &self.style_toast
+            && tokio::time::Instant::now() < *deadline
+        {
+            text = format!("{text} · {}", lang.style_name(style));
+        }
         let view = view(Tone::Busy, text, None);
         #[cfg(target_os = "linux")]
         let view = OverlayView {
@@ -212,7 +219,11 @@ impl<P: Providers> Controller<P> {
         if let Some(r) = &self.recording {
             let label = if r.paused { r.settings.lang.recording_paused() } else { r.label };
             let max = Duration::from_secs(u64::from(r.settings.config.recording.max_seconds));
-            let remaining = if r.paused { r.remaining } else { r.remaining.saturating_sub(r.resumed_at.elapsed()) };
+            let remaining = if r.paused {
+                r.remaining
+            } else {
+                r.limit.deadline.saturating_duration_since(tokio::time::Instant::now())
+            };
             let label = if r.voice.is_some() {
                 if r.paused { format!("{} · {}", r.label, label) } else { label.to_string() }
             } else {

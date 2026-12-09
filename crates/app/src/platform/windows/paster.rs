@@ -19,11 +19,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_INSERT, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
     VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_V,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
+};
 use windows::core::Owned;
 
 use super::clipboard::{Clipboard, Snapshot, sequence_number};
-use crate::platform::{CLIPBOARD_RESTORE_DELAY, PasteOutcome, PasteRequest, Paster, SelectionError};
+use crate::platform::{CLIPBOARD_RESTORE_DELAY, PasteOutcome, PasteRequest, PasteTarget, Paster, SelectionError};
 
 // Selection capture and insertion share the clipboard, including delayed restoration.
 static CLIPBOARD_OPERATION: Mutex<()> = Mutex::new(());
@@ -47,26 +49,21 @@ impl WinPaster {
 }
 
 impl Paster for WinPaster {
-    fn read_selection(&self) -> Result<Option<String>, SelectionError> {
+    fn read_selection(&self, target: PasteTarget) -> Result<Option<String>, SelectionError> {
         let _operation = CLIPBOARD_OPERATION.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        // SAFETY: plain foreground query; the handle is used only on this blocking thread.
-        let target = unsafe { GetForegroundWindow() };
-        if target.is_invalid() || selection_blocked() {
-            return Ok(None);
+        if current_target() != Some(target) {
+            return Err(SelectionError::Unavailable);
         }
-        let mut target_pid = 0;
-        // SAFETY: the out-pointer is valid; target is only queried.
-        unsafe {
-            GetWindowThreadProcessId(target, Some(&mut target_pid));
+        if !process_integrity_rid(target.process)
+            .zip(own_integrity_rid())
+            .is_some_and(|(target, own)| target < 0x3000 && target <= own)
+        {
+            return Ok(None);
         }
         let clipboard = Clipboard::open().map_err(|_| SelectionError::Unavailable)?;
         let snapshot = clipboard.selection_snapshot()?;
         let sequence = sequence_number();
         drop(clipboard);
-        // Fail closed if focus changed while delayed clipboard formats were rendered.
-        if unsafe { GetForegroundWindow() } != target || selection_blocked() {
-            return Ok(None);
-        }
         let modifiers: Vec<_> = [VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN]
             .into_iter()
             .filter(|vk| unsafe { GetAsyncKeyState(i32::from(vk.0)) } as u16 & 0x8000 != 0)
@@ -74,6 +71,10 @@ impl Paster for WinPaster {
         // One atomic input batch neutralizes held shortcut modifiers and restores them. This
         // also supports modifier-based push-to-talk without waiting for the release to copy.
         let inputs = copy_inputs(&modifiers);
+        // Snapshotting delayed clipboard formats may have let focus move.
+        if current_target() != Some(target) {
+            return Err(SelectionError::Unavailable);
+        }
         let sent = send_inputs(&inputs);
         if !sent {
             // A partial batch may have released a physically held shortcut modifier.
@@ -86,13 +87,14 @@ impl Paster for WinPaster {
             if changed != sequence {
                 let clipboard = Clipboard::open().map_err(|_| SelectionError::Unavailable)?;
                 // Preserve an unrelated user copy and never mistake it for the selection.
-                if sequence_number() != changed || !clipboard.owned_by_process(target_pid) {
+                if sequence_number() != changed || !clipboard.owned_by_process(target.process) {
                     return Err(SelectionError::Unavailable);
                 }
                 return read_and_restore_selection(
                     || {
-                        if sent && unsafe { GetForegroundWindow() } == target {
-                            clipboard.selection_text()
+                        let selection = clipboard.selection_text();
+                        if sent && current_target() == Some(target) {
+                            selection
                         } else {
                             Err(SelectionError::Unavailable)
                         }
@@ -101,25 +103,33 @@ impl Paster for WinPaster {
                 );
             }
             if Instant::now() >= deadline {
-                return if sent { Ok(None) } else { Err(SelectionError::Unavailable) };
+                return if sent && current_target() == Some(target) {
+                    Ok(None)
+                } else {
+                    Err(SelectionError::Unavailable)
+                };
             }
             thread::sleep(Duration::from_millis(10));
         }
     }
 
-    fn can_auto_paste(&self) -> bool {
-        !foreground_is_not_a_paste_target()
+    fn current_target(&self) -> Option<PasteTarget> {
+        current_target()
     }
 
-    fn paste(&self, text: &str, request: PasteRequest) -> PasteOutcome {
+    fn paste(&self, text: &str, request: PasteRequest, dispatched: &dyn Fn()) -> PasteOutcome {
         let _operation = CLIPBOARD_OPERATION.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        paste_with_modifier_guard(
+        let outcome = paste_with_modifier_guard(
             text,
             request,
             || wait_for_modifiers_released(MODIFIER_WAIT),
-            paste_ready,
+            |text, request, target| paste_ready(text, request, target, dispatched),
             clipboard_only,
-        )
+        );
+        if outcome == PasteOutcome::ClipboardOnly {
+            dispatched();
+        }
+        outcome
     }
 }
 
@@ -139,52 +149,39 @@ fn paste_with_modifier_guard(
     text: &str,
     request: PasteRequest,
     wait: impl FnOnce() -> bool,
-    insert: impl FnOnce(&str, PasteRequest) -> PasteOutcome,
+    insert: impl FnOnce(&str, PasteRequest, PasteTarget) -> PasteOutcome,
     copy: impl FnOnce(&str) -> PasteOutcome,
 ) -> PasteOutcome {
-    if !request.auto_paste || !wait() {
-        return copy(text);
+    match request.target {
+        Some(target) if wait() => insert(text, request, target),
+        _ => copy(text),
     }
-    insert(text, request)
 }
 
-fn paste_ready(text: &str, request: PasteRequest) -> PasteOutcome {
+fn paste_ready(text: &str, request: PasteRequest, target: PasteTarget, dispatched: &dyn Fn()) -> PasteOutcome {
+    let ready = || {
+        let higher = process_integrity_rid(target.process).zip(own_integrity_rid()).map(|(target, own)| target > own);
+        !input_blocked(higher) && current_target() == Some(target)
+    };
     if request.method == PasteMethod::Type {
-        if insertion_blocked() {
-            return clipboard_only(text);
-        }
-        let chunks = typing_inputs(text);
-        if chunks.is_empty() {
-            return PasteOutcome::Failed("no text to insert".into());
-        }
-        for (index, chunk) in chunks.iter().enumerate() {
-            if index > 0 {
-                thread::sleep(TYPING_CHUNK_DELAY);
-                // A long insertion must stop if focus moves to an unsafe target.
-                if insertion_blocked() {
-                    return PasteOutcome::Failed("text input interrupted by a target change".into());
-                }
+        return match type_checked(text, request.after, ready, send_inputs) {
+            PasteOutcome::ClipboardOnly => clipboard_only(text),
+            PasteOutcome::Pasted => {
+                dispatched();
+                PasteOutcome::Pasted
             }
-            if !send_inputs(chunk) {
-                // Never copy or retry after partial typing: that could duplicate inserted text.
-                return PasteOutcome::Failed("text input could not be delivered".into());
-            }
-        }
-        send_after(request.after);
-        return PasteOutcome::Pasted;
+            failed => failed,
+        };
     }
     let (backup, seq) = match put_text(text, request.restore) {
         Ok(v) => v,
         Err(e) => return PasteOutcome::Failed(e),
     };
-    if insertion_blocked() {
-        // UIPI would drop the input silently; leave the text on the clipboard for the user.
+    let inputs = paste_inputs(request.method);
+    if !ready() || !send_inputs(&inputs) || !send_after_if_ready(request.after, ready, send_inputs) {
         return PasteOutcome::ClipboardOnly;
     }
-    if !send_inputs(&paste_inputs(request.method)) {
-        return PasteOutcome::ClipboardOnly;
-    }
-    send_after(request.after);
+    dispatched();
     // Restore only after a real paste: on ClipboardOnly the user still needs our text.
     if let Some(backup) = backup {
         thread::sleep(CLIPBOARD_RESTORE_DELAY);
@@ -200,20 +197,9 @@ fn clipboard_only(text: &str) -> PasteOutcome {
     }
 }
 
-fn insertion_blocked() -> bool {
-    foreground_is_not_a_paste_target() || input_blocked(foreground_is_higher_integrity(), has_foreground_window())
-}
-
-fn selection_blocked() -> bool {
-    insertion_blocked() || foreground_integrity_rid().is_some_and(|rid| rid >= 0x3000)
-}
-
-/// Whether insertion input must be skipped. Fail closed: a foreground window whose integrity we cannot
-/// read (typically an elevated process of another user) is treated as elevated, because UIPI
-/// would drop our keys silently and the restore would then erase the dictation. Without any
-/// foreground window there is nothing to block, so we paste as before.
-fn input_blocked(higher_integrity: Option<bool>, has_foreground_window: bool) -> bool {
-    higher_integrity.unwrap_or(has_foreground_window)
+/// UIPI can silently drop input when the destination runs at higher integrity.
+fn input_blocked(higher_integrity: Option<bool>) -> bool {
+    higher_integrity.unwrap_or(true)
 }
 
 /// Window classes of the shell: taskbar, tray overflow flyout, desktop.
@@ -234,26 +220,32 @@ fn not_a_paste_target(class: Option<&str>, own_process: bool) -> bool {
     own_process || class.is_some_and(|class| SHELL_WINDOW_CLASSES.contains(&class))
 }
 
-/// [`not_a_paste_target`] for the current foreground window; false when there is none.
-fn foreground_is_not_a_paste_target() -> bool {
-    // SAFETY: plain FFI calls; the out-pointer and the buffer are valid for each call.
+fn current_target() -> Option<PasteTarget> {
+    // SAFETY: handles are queried only. All Win32 out-parameters point to live storage.
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.is_invalid() {
-            return false;
+        let window = GetForegroundWindow();
+        if window.is_invalid() {
+            return None;
         }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut process = 0u32;
+        let thread = GetWindowThreadProcessId(window, Some(&mut process));
+        if thread == 0 || process == 0 {
+            return None;
+        }
         let mut buf = [0u16; 256];
-        let len = usize::try_from(GetClassNameW(hwnd, &mut buf)).unwrap_or(0);
+        let len = usize::try_from(GetClassNameW(window, &mut buf)).unwrap_or(0);
         let class = (len > 0).then(|| String::from_utf16_lossy(&buf[..len]));
-        not_a_paste_target(class.as_deref(), pid != 0 && pid == GetCurrentProcessId())
+        if not_a_paste_target(class.as_deref(), process == GetCurrentProcessId()) {
+            return None;
+        }
+        let mut gui = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let focus = if GetGUIThreadInfo(thread, &mut gui).is_ok() && !gui.hwndFocus.is_invalid() {
+            Some((gui.hwndFocus.0 as usize, GetWindowThreadProcessId(gui.hwndFocus, None)))
+        } else {
+            None
+        };
+        (GetForegroundWindow() == window).then_some(PasteTarget { window: window.0 as usize, process, thread, focus })
     }
-}
-
-fn has_foreground_window() -> bool {
-    // SAFETY: plain FFI call.
-    !unsafe { GetForegroundWindow() }.is_invalid()
 }
 
 /// Backs up the clipboard (when `backup`), writes `text` marked private and returns the
@@ -262,8 +254,8 @@ pub fn put_text(text: &str, backup: bool) -> Result<(Option<Snapshot>, u32), Str
     let clipboard = Clipboard::open()?;
     let snapshot = backup.then(|| clipboard.snapshot());
     clipboard.set_private_text(text)?;
-    drop(clipboard);
-    Ok((snapshot, sequence_number()))
+    let sequence = sequence_number();
+    Ok((snapshot, sequence))
 }
 
 /// Restores `snapshot` unless someone changed the clipboard after our write (`seq`).
@@ -402,29 +394,51 @@ fn send_inputs(inputs: &[INPUT]) -> bool {
     sent == inputs.len()
 }
 
-fn send_after(after: PasteAfter) {
-    if !send_inputs(&after_inputs(after)) {
+/// ClipboardOnly tells the caller to copy the full text if focus changed between batches.
+fn type_checked(
+    text: &str,
+    after: PasteAfter,
+    ready: impl Fn() -> bool,
+    send: impl Fn(&[INPUT]) -> bool,
+) -> PasteOutcome {
+    let chunks = typing_inputs(text);
+    if chunks.is_empty() {
+        return PasteOutcome::Failed("no text to insert".into());
+    }
+    for (index, chunk) in chunks.iter().enumerate() {
+        if index > 0 {
+            thread::sleep(TYPING_CHUNK_DELAY);
+        }
+        if !ready() {
+            return PasteOutcome::ClipboardOnly;
+        }
+        if !send(chunk) {
+            return PasteOutcome::Failed("text input could not be delivered".into());
+        }
+    }
+    if !send_after_if_ready(after, ready, send) {
+        return PasteOutcome::ClipboardOnly;
+    }
+    PasteOutcome::Pasted
+}
+
+fn send_after_if_ready(after: PasteAfter, ready: impl Fn() -> bool, send: impl Fn(&[INPUT]) -> bool) -> bool {
+    let inputs = after_inputs(after);
+    if inputs.is_empty() {
+        return true;
+    }
+    if !ready() {
+        return false;
+    }
+    if !send(&inputs) {
         // Insertion already succeeded; reporting a failed paste could cause a duplicate retry.
         tracing::warn!("post-insert key could not be delivered");
     }
+    true
 }
 
-/// Integrity RID (e.g. 0x2000 medium, 0x3000 high) of the process owning the foreground
-/// window. None when there is no foreground window or its process cannot be queried.
-pub fn foreground_integrity_rid() -> Option<u32> {
-    // SAFETY: plain FFI calls; the out-pointer is valid for the call.
-    let pid = unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.is_invalid() {
-            return None;
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        pid
-    };
-    if pid == 0 {
-        return None;
-    }
+/// Integrity RID (e.g. 0x2000 medium, 0x3000 high) of the target process.
+fn process_integrity_rid(pid: u32) -> Option<u32> {
     // SAFETY: the handle is owned and closed by `Owned`.
     let process = unsafe { Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?) };
     token_integrity_rid(*process)
@@ -438,8 +452,9 @@ pub fn own_integrity_rid() -> Option<u32> {
 
 /// Some(true) when the foreground app runs at a higher integrity level than we do (so UIPI
 /// blocks our SendInput), None when unknown.
-pub fn foreground_is_higher_integrity() -> Option<bool> {
-    Some(foreground_integrity_rid()? > own_integrity_rid()?)
+#[cfg(test)]
+fn foreground_is_higher_integrity() -> Option<bool> {
+    Some(process_integrity_rid(current_target()?.process)? > own_integrity_rid()?)
 }
 
 fn token_integrity_rid(process: HANDLE) -> Option<u32> {
@@ -472,6 +487,26 @@ mod tests {
     use super::super::clipboard::{CF_UNICODETEXT, register_format, utf16_bytes};
     use super::*;
 
+    const TEST_TARGET: PasteTarget = PasteTarget { window: 1, process: 1, thread: 1, focus: None };
+
+    #[test]
+    fn changed_target_stops_typing_between_chunks_and_before_the_after_key() {
+        for text in ["x".to_string(), "x".repeat(80)] {
+            let sent = std::cell::Cell::new(0);
+            let outcome = type_checked(
+                &text,
+                PasteAfter::CtrlEnter,
+                || sent.get() == 0,
+                |_| {
+                    sent.set(sent.get() + 1);
+                    true
+                },
+            );
+            assert_eq!(sent.get(), 1);
+            assert_eq!(outcome, PasteOutcome::ClipboardOnly);
+        }
+    }
+
     #[test]
     fn selection_read_error_still_restores_backup_and_restore_failure_is_reported() {
         let restored = std::cell::Cell::new(false);
@@ -498,13 +533,13 @@ mod tests {
         for method in [PasteMethod::Type, PasteMethod::CtrlV, PasteMethod::ShiftInsert, PasteMethod::CtrlShiftV] {
             for after in [PasteAfter::None, PasteAfter::Enter, PasteAfter::CtrlEnter] {
                 for restore in [false, true] {
-                    let request = PasteRequest { method, after, restore, auto_paste: true };
+                    let request = PasteRequest { method, after, restore, target: Some(TEST_TARGET) };
                     let mut copied = None;
                     let outcome = paste_with_modifier_guard(
                         text,
                         request,
                         || false,
-                        |_, _| panic!("modifier timeout must not run insertion, after-key or restore code"),
+                        |_, _, _| panic!("modifier timeout must not run insertion, after-key or restore code"),
                         |text| {
                             copied = Some(text.to_owned());
                             PasteOutcome::ClipboardOnly
@@ -519,15 +554,20 @@ mod tests {
 
     #[test]
     fn released_modifiers_allow_insertion_and_preserve_its_request() {
-        let request =
-            PasteRequest { method: PasteMethod::Type, after: PasteAfter::None, restore: true, auto_paste: true };
+        let request = PasteRequest {
+            method: PasteMethod::Type,
+            after: PasteAfter::None,
+            restore: true,
+            target: Some(TEST_TARGET),
+        };
         let outcome = paste_with_modifier_guard(
             "queued text\n",
             request,
             || true,
-            |text, received| {
+            |text, received, target| {
                 assert_eq!(text, "queued text\n");
                 assert_eq!(received, request);
+                assert_eq!(target, TEST_TARGET);
                 PasteOutcome::Pasted
             },
             |_| panic!("released modifiers must not force clipboard fallback"),
@@ -538,8 +578,12 @@ mod tests {
     #[test]
     fn clipboard_only_skips_the_wait_and_copy_failures_stay_failures() {
         for auto_paste in [false, true] {
-            let request =
-                PasteRequest { method: PasteMethod::CtrlV, after: PasteAfter::CtrlEnter, restore: true, auto_paste };
+            let request = PasteRequest {
+                method: PasteMethod::CtrlV,
+                after: PasteAfter::CtrlEnter,
+                restore: true,
+                target: auto_paste.then_some(TEST_TARGET),
+            };
             let outcome = paste_with_modifier_guard(
                 "queued text",
                 request,
@@ -547,7 +591,7 @@ mod tests {
                     assert!(auto_paste, "clipboard-only requests must not wait for modifiers");
                     false
                 },
-                |_, _| panic!("clipboard-only requests must not insert"),
+                |_, _, _| panic!("clipboard-only requests must not insert"),
                 |_| PasteOutcome::Failed("clipboard unavailable".into()),
             );
             assert_eq!(outcome, PasteOutcome::Failed("clipboard unavailable".into()));
@@ -681,10 +725,9 @@ mod tests {
 
     #[test]
     fn unknown_integrity_blocks_ctrl_v_only_with_a_foreground_window() {
-        assert!(input_blocked(Some(true), true));
-        assert!(!input_blocked(Some(false), true));
-        assert!(input_blocked(None, true));
-        assert!(!input_blocked(None, false));
+        assert!(input_blocked(Some(true)));
+        assert!(!input_blocked(Some(false)));
+        assert!(input_blocked(None));
     }
 
     #[test]
@@ -788,7 +831,7 @@ mod tests {
         assert!(Clipboard::open().unwrap().snapshot().formats.is_empty());
 
         println!("own integrity RID: {:#x?}", own_integrity_rid());
-        println!("foreground integrity RID: {:#x?}", foreground_integrity_rid());
+        println!("foreground integrity RID: {:#x?}", current_target().and_then(|t| process_integrity_rid(t.process)));
         println!("foreground is higher: {:?}", foreground_is_higher_integrity());
 
         Clipboard::open().unwrap().restore(&user).unwrap();
