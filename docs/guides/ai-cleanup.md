@@ -57,6 +57,8 @@ are kept unchanged. If the cleanup endpoint returns HTTP 404, Opit reports that
 the model was not found or is unavailable and asks you to choose another model.
 Reasoning effort is omitted by default for compatibility and speed;
 use the lowest value the chosen service supports (for example `none`) if needed.
+Models that think before they answer get 4096 extra tokens for it, so the answer is not cut off.
+This applies to services from the list; for your own server, set a reasoning effort to get them.
 The total timeout is 8 seconds for fresh configurations; legacy configurations without
 a saved timeout retain 15 seconds. Its valid range is 1–120 seconds.
 Connection establishment has its own 3-second timeout. Cleanup makes one attempt,

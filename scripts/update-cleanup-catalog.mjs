@@ -58,6 +58,11 @@ const CHAT_SDKS = new Set([
 const OTHER_PURPOSE =
   /embed|rerank|deep-research|codex|realtime|transcri|computer-use|ocr|moderation|content-safety|safeguard|guard|lyria|gpt-audio|-image(-|$)|[-/](live|tts)(-|$)/i;
 
+// Models that answer at once, or whose output limit has no room for thinking. Deprecated ones count
+// too: they are not suggested, but may still be in use.
+const direct = (model) => !OTHER_PURPOSE.test(model.id)
+  && (model.reasoning === false || (model.limit?.output > 0 && model.limit.output < 8192));
+
 const template = (url) => url.replace(/\$\{(\w+)\}/g, "{$1}").replace(/\/+$/, "");
 
 function chats(provider, model, url) {
@@ -72,12 +77,14 @@ const text = /^https?:/.test(source) ? await (await fetch(source)).text() : awai
 const services = Object.values(JSON.parse(text)).map((provider) => {
   const entry = { id: provider.id, name: provider.name, docs_url: provider.doc };
   const address = ADDRESSES[provider.id] ?? provider.api;
-  if (UNSUPPORTED.has(provider.id)) return { ...entry, base_url: "", models: [], fixed_temperature: [] };
+  if (UNSUPPORTED.has(provider.id)) return { ...entry, base_url: "", models: [], fixed_temperature: [], direct: [] };
   if (!address) throw new Error(`${provider.id} has no address: add it to ADDRESSES or UNSUPPORTED`);
   const base_url = template(address);
   const models = Object.values(provider.models).filter((model) => chats(provider, model, base_url));
   const ids = (list) => list.map((model) => model.id).sort((a, b) => a.localeCompare(b, "en"));
-  return { ...entry, base_url, models: ids(models), fixed_temperature: ids(models.filter((m) => m.temperature === false)) };
+  const fixed_temperature = ids(models.filter((model) => model.temperature === false));
+  const answersDirectly = ids(Object.values(provider.models).filter(direct));
+  return { ...entry, base_url, models: ids(models), fixed_temperature, direct: answersDirectly };
 });
 services.sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id, "en"));
 // One service per line keeps updates reviewable.
