@@ -203,7 +203,7 @@ async fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             let safe = Error::new("usage", "Invalid arguments. Run opit --help for usage.");
-            report(Response::from_result(Err(safe)), json_output);
+            let _ = report(Response::from_result(Err(safe)), json_output);
             return ExitCode::from(2);
         }
     };
