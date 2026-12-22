@@ -1,12 +1,17 @@
+<h1 align="center">
+  <img src="docs/assets/readme/hero.webp" width="100%" alt="Opit Speech to Text: open-source voice dictation for Windows and Linux. Press a shortcut, speak, and your words land at the cursor.">
+</h1>
+
 <p align="center">
-  <img src="docs/assets/readme/hero.svg" width="100%" alt="Opit Speech to Text: press a shortcut, speak, and your words land at the cursor. Windows and Linux, your own API key, MIT licensed.">
+  <b>Open-source voice typing for Windows and Linux, on your own API key.</b><br>
+  Speak in any app and the text appears at your cursor. No account, no subscription, no telemetry.
 </p>
 
 <p align="center">
-  <a href="https://github.com/opit80/opit-speech-to-text/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/opit80/opit-speech-to-text?style=flat-square&color=4cc2ff&labelColor=1e1f24"></a>
-  <a href="https://github.com/opit80/opit-speech-to-text/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/opit80/opit-speech-to-text/ci.yml?branch=main&style=flat-square&label=CI&labelColor=1e1f24"></a>
-  <img alt="Platforms: Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-4cc2ff?style=flat-square&labelColor=1e1f24">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-4cc2ff?style=flat-square&labelColor=1e1f24"></a>
+  <a href="https://github.com/opit80/opit-speech-to-text/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/opit80/opit-speech-to-text?style=flat-square&labelColor=0a0a0a&color=555555"></a>
+  <a href="https://github.com/opit80/opit-speech-to-text/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/opit80/opit-speech-to-text/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0a0a0a"></a>
+  <img alt="Platforms: Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-555555?style=flat-square&labelColor=0a0a0a&color=555555">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-555555?style=flat-square&labelColor=0a0a0a&color=555555"></a>
 </p>
 
 <p align="center">
@@ -16,25 +21,19 @@
   <a href="docs/releases/0.5.0.md">What's new in 0.5.0</a>
 </p>
 
----
-
-**Opit Speech to Text** is an open-source voice dictation app for Windows and Linux. It sits in
-the tray: press a shortcut, speak, and the text is typed where your cursor is, in any app.
-Transcription runs on **your own API key** (ElevenLabs, Groq, OpenAI, Deepgram or any
-OpenAI-compatible server), so there is no account, no subscription and no server of ours in
-between.
-
 <p align="center">
-  <img src="docs/assets/readme/recording.webp" width="88%" alt="The app's Dictate page while it listens: a red stop button, a live waveform and the latest dictations below.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/dictate-dark.webp">
+    <img src="docs/assets/readme/dictate-light.webp" width="88%" alt="The Dictate page while it listens: a stop button with a live waveform, the speech service, cleanup service and style, and the latest dictations below.">
+  </picture>
 </p>
 
 ## How it works
 
-1. **Press** your shortcut. A small panel shows the waveform, the elapsed time and, if you
-   turn it on, a live preview of what you are saying.
-2. **Speak**. Music and videos playing in other apps are turned down until you finish.
-3. **Press again**. The audio goes to the provider you chose and the text is pasted at your
-   cursor. It also stays on the clipboard and in your local history.
+1. **Press** your shortcut. A small panel shows the waveform and the elapsed time.
+2. **Speak**. Music and videos in other apps are turned down until you finish.
+3. **Press again**. The audio goes to the speech-to-text service you chose and the text is pasted at
+   your cursor. It also stays in your local, searchable history.
 
 ## Download
 
@@ -59,32 +58,29 @@ through language, provider, microphone and shortcut.
 
 ## Features
 
-- **Dictate anywhere.** One global shortcut, toggle or push-to-talk on Windows; the text is
-  pasted at the cursor or kept on the clipboard.
-- **Pick your engine.** Presets for ElevenLabs Scribe v2, Groq Whisper, OpenAI, Deepgram Nova-3
-  and any OpenAI-compatible server, with an optional fallback profile. Offline local models are
-  available on Windows.
-- **AI cleanup.** Optional punctuation and wording cleanup with styles, through Google AI Studio,
-  OpenRouter, Groq, OpenAI, DeepSeek, Baseten, a local server (for example Ollama) or your own
-  endpoint. It turns itself on once a saved key passes its connection test.
-- **Voice commands.** Separate shortcuts to ask a question, dictate straight into another
-  language, or (on Windows) rewrite the selected text by voice.
-- **Quiet media.** Playing audio is lowered while you record (or paused, if you prefer) and
-  restored afterwards.
-- **History you can search.** Every dictation is stored locally with loose Turkish matching
-  (`ı`/`i`, `ş`/`s`), copy, retry and optional audio, plus usage statistics.
-- **Files too.** Transcribe audio or video files to text or SRT from the Files page or the
-  `opit` command line.
-- **Your words, your rules.** Personal corrections and terminology in a simple `user.yaml`, and
-  number spelling for Turkish and English.
-- **English and Turkish** interface, light and dark themes, and signed in-app updates.
+| Feature | What it does |
+|---|---|
+| **Dictate anywhere** | One global shortcut for every app; toggle, or hold to talk on Windows. Paste at the cursor or keep the text on the clipboard. |
+| **Choose the speech service** | ElevenLabs Scribe v2, Groq Whisper, OpenAI, Deepgram Nova-3 or any OpenAI-compatible server, with an optional fallback. Offline Whisper models on Windows. |
+| **AI cleanup** | Optional: removes fillers and fixes punctuation in the style you pick. Works with the services in the models.dev catalogue, a local server such as Ollama, or your own endpoint. |
+| **See what was pasted** | The panel shows the pasted text for a moment. On Windows it underlines words that the system's spell checker does not know. |
+| **Voice commands** | Ask a question, dictate straight into another language or, on Windows, rewrite the selected text by voice. |
+| **Audio and video files** | Transcribe recordings to text or SRT subtitles in the app or with the `opit` command line. |
+| **Your dictionary** | Names, terms and corrections that are applied to every dictation. |
+| **English and Turkish** | Interface in both languages, light and dark themes. Dictation works in the languages of your speech service. |
 
 <p align="center">
-  <img src="docs/assets/readme/history.webp" width="49%" alt="Dictation history with search and copy, edit, AI rewrite and delete actions.">
-  <img src="docs/assets/readme/settings.webp" width="49%" alt="Settings page with the shortcut, mode, microphone and text insertion options.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/services-dark.webp">
+    <img src="docs/assets/readme/services-light.webp" width="49%" alt="Services and API keys: tiles for ElevenLabs, Groq, OpenAI, Deepgram, local and custom speech-to-text services, with the API key and model below.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/dictionary-dark.webp">
+    <img src="docs/assets/readme/dictionary-light.webp" width="49%" alt="The Dictionary page with personal terms and corrections.">
+  </picture>
 </p>
 
-## Providers
+## Speech-to-text and AI services
 
 | Transcription | Default model | AI cleanup | Default model |
 |---|---|---|---|
@@ -92,7 +88,7 @@ through language, provider, microphone and shortcut.
 | Groq | `whisper-large-v3` | OpenRouter | `google/gemini-2.5-flash-lite` |
 | OpenAI | `gpt-transcribe` | Groq | `llama-3.1-8b-instant` |
 | Deepgram | `nova-3` | OpenAI | `gpt-4.1-mini` |
-| Local, offline (Windows) | `ggml-large-v3-turbo-q5_0` | DeepSeek, Baseten, local server | see [AI cleanup](docs/guides/ai-cleanup.md) |
+| Local, offline (Windows) | `ggml-large-v3-turbo-q5_0` | DeepSeek, Baseten, Ollama and more | see [AI cleanup](docs/guides/ai-cleanup.md) |
 | Any OpenAI-compatible server | your choice | Any OpenAI-compatible server | your choice |
 
 ## Platform notes
@@ -105,8 +101,8 @@ reading your keyboard: KDE Plasma and GNOME are set up automatically from Settin
 desktops use a native grab, and on other Wayland desktops you bind the shown command yourself.
 Linux shortcuts toggle (there is no push-to-talk). Text is typed through the desktop's Remote
 Desktop portal, with `ydotool` and the clipboard as fallbacks. Media ducking uses `pactl`.
-Tested on KDE Plasma 6 (Wayland); GNOME and X11 are implemented but not yet verified on a real
-desktop. See [Linux shortcuts](docs/guides/linux-shortcuts.md).
+Version 0.2.0 was tested on KDE Plasma 6 (Wayland); GNOME and X11 are implemented but not yet
+verified on a real desktop. See [Linux shortcuts](docs/guides/linux-shortcuts.md).
 
 ## Command line
 
@@ -119,6 +115,20 @@ opit history list --limit 5
 ```
 
 It ships with the app (`/usr/bin/opit` in the deb). See the [CLI guide](docs/guides/cli.md).
+
+## Questions
+
+**Is it free?** The app is free and open source. Your speech service bills you for its API according
+to its own prices; offline models on Windows cost nothing.
+
+**Does it work offline?** On Windows, yes, with a downloaded Whisper model. See
+[Local transcription](docs/guides/local-transcription.md).
+
+**Where does my voice go?** From your computer straight to the service you chose. There is no server
+of ours in between.
+
+**How do updates work?** The app looks for a new version once a day and shows a banner. It installs
+when you press **Install and restart**. The deb package is updated by installing the newer one.
 
 ## Documentation
 
