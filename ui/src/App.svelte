@@ -12,28 +12,22 @@
   import UpdateInstallButton from "./features/updates/UpdateInstallButton.svelte";
   import UpdateProgress from "./features/updates/UpdateProgress.svelte";
   import Home from "./features/home/Home.svelte";
-  import History from "./features/history/History.svelte";
   import Rules from "./features/rules/Rules.svelte";
-  import Profiles from "./features/profiles/Profiles.svelte";
   import Settings from "./features/settings/Settings.svelte";
   import Setup from "./features/setup/Setup.svelte";
-  import Usage from "./features/usage/Usage.svelte";
   import Files from "./features/files/Files.svelte";
   import { watchTheme } from "./lib/utils/theme";
 
 
-  const NAV: { route: Route; icon: "home" | "history" | "files" | "rules" | "profiles" | "settings" }[] = [
-    { route: "home", icon: "home" },
-    { route: "history", icon: "history" },
+  const NAV: { route: Route; icon: "mic" | "files" | "rules" | "settings" }[] = [
+    { route: "home", icon: "mic" },
     { route: "files", icon: "files" },
     { route: "rules", icon: "rules" },
-    { route: "profiles", icon: "profiles" },
     { route: "settings", icon: "settings" },
   ];
 
   const navKeys: Record<Route, MessageKey> = {
-    home: "nav.home", history: "nav.history", files: "nav.files", rules: "nav.rules",
-    profiles: "nav.profiles", settings: "nav.settings", usage: "nav.usage", setup: "nav.setup",
+    home: "nav.home", files: "nav.files", rules: "nav.rules", settings: "nav.settings", setup: "nav.setup",
   };
 
   function navKey(route: Route): MessageKey {
@@ -42,6 +36,14 @@
 
   const updateVersion = $derived(bannerVersion(app.update, app.updateDismissed));
   const installing = $derived(app.update.kind === "installing" ? app.update : null);
+
+  let page = $state<HTMLElement>();
+  // The scroll container outlives the pages in it: every page starts at its top.
+  $effect(() => {
+    void router.route;
+    void router.section;
+    page?.scrollTo(0, 0);
+  });
 
   let resumeBusy = $state(false);
   let resumeError = $state<string | null>(null);
@@ -97,7 +99,7 @@
       {/each}
       <div class="version muted">v{app.info?.version}</div>
     </nav>
-    <main>
+    <main bind:this={page}>
       {#if app.notices.length || app.hotkey.pending || app.hotkey.error || app.hotkey.paused || resumeError || updateVersion || installing}
         <div class="notices">
           {#each app.notices as notice, i (i)}
@@ -137,12 +139,9 @@
         </div>
       {/if}
       {#if router.route === "home"}<Home />
-      {:else if router.route === "history"}<History />
       {:else if router.route === "files"}<Files />
       {:else if router.route === "rules"}<Rules />
-      {:else if router.route === "profiles"}<Profiles />
-      {:else if router.route === "settings"}<Settings />
-      {:else if router.route === "usage"}<Usage />{/if}
+      {:else if router.route === "settings"}<Settings section={router.section} />{/if}
     </main>
   </div>
 {/if}
@@ -156,7 +155,8 @@
   a:hover { background: var(--surface-2); }
   a[aria-current="page"] { font-weight: 600; background: var(--surface-2); }
   a[aria-current="page"]::before { content: ""; position: absolute; left: 0; width: 3px; height: 20px; background: var(--accent); border-radius: var(--radius-sm); }
-  .version { margin-top: auto; padding: var(--space-4) var(--space-2) var(--space-1); font-size: var(--text-sm); }
+  a[href="#/settings"] { margin-top: auto; }
+  .version { padding: var(--space-1) var(--space-3); font-size: var(--text-sm); }
   main { padding: var(--space-5); overflow-y: auto; min-width: 0; }
   main :global(> *) { max-width: var(--content); margin-left: auto; margin-right: auto; }
   .notices { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-5); }

@@ -1,12 +1,14 @@
-import { parseRoute, routeHash, type Route } from "./route";
+import { parseLocation, routeHash, type Location, type Route, type SettingsSection } from "./route";
 
-export const router = $state<{ route: Route }>({ route: parseRoute(location.hash) });
+export const router = $state<Location>({ ...parseLocation(location.hash) });
 
 window.addEventListener("hashchange", () => {
-  router.route = parseRoute(location.hash);
+  Object.assign(router, parseLocation(location.hash));
 });
 
-export function navigate(route: Route): void {
+export function navigate(route: Route, section: SettingsSection | null = null): void {
   router.route = route;
-  if (location.hash !== routeHash(route)) location.hash = routeHash(route);
+  router.section = section;
+  const hash = routeHash(route, section);
+  if (location.hash !== hash) location.hash = hash;
 }

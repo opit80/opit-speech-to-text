@@ -155,29 +155,37 @@
   {#if notice}<Banner tone="info">{notice}</Banner>{/if}
   {#if loading}<p class="muted" role="status">{t("common.loading")}</p>
   {:else}
-    <div class="source">
-      <Button disabled={running} {busy} onclick={() => askReplacement("pick")}><Icon name="files" />{t("files.pick")}</Button>
-      <span class="filename">{job.name ?? t("files.empty")}</span>
-    </div>
-    <p class="muted">{t("files.profile", { name: activeProfile?.name ?? t("files.profile_default") })}</p>
-    <fieldset disabled={running || busy}>
-      <legend>{t("files.options")}</legend>
+    <section class="card source" class:chosen={!!job.name}>
+      {#if job.name}
+        <Icon name="files" size={20} /><span class="filename">{job.name}</span>
+        <Button disabled={running} {busy} onclick={() => askReplacement("pick")}>{t("files.change")}</Button>
+      {:else}
+        <Icon name="files" size={28} />
+        <p>{t("files.empty")}</p>
+        <Button variant="primary" disabled={running} {busy} onclick={() => askReplacement("pick")}>{t("files.pick")}</Button>
+      {/if}
+    </section>
+    {#if job.name}
+    <fieldset class="card" disabled={running || busy}>
+      <legend class="visually-hidden">{t("files.options")}</legend>
       <Select label={t("files.language")} info={t("files.language_hint")} options={languages} bind:value={language} />
       <Switch checked={cleanup} label={t("files.cleanup")} info={t("files.cleanup_hint")} onchange={(value) => cleanup = value} />
       {#if canSpeakers}<Switch checked={speakers} label={t("files.speakers")} info={t("files.speakers_hint")} onchange={(value) => speakers = value} />{/if}
+      <p class="muted">{t("files.profile", { name: activeProfile?.name ?? t("files.profile_default") })}</p>
     </fieldset>
+    {/if}
     {#if running}
-      <section class="job" aria-label={t("files.progress")} aria-busy="true">
+      <section class="card" aria-label={t("files.progress")} aria-busy="true">
         <p role="status">{job.phase === "decoding" ? t("files.decoding") : job.phase === "cancelling" ? t("files.cancelling") : t("files.chunk", { n: job.progress?.chunk ?? 0, total: job.progress?.chunks ?? 0, percent: job.progress?.percent ?? 0 })}</p>
         {#if job.progress}<progress aria-label={t("files.progress")} max="100" value={job.progress.percent}></progress>{/if}
         <Button disabled={job.phase === "cancelling"} {busy} onclick={cancel}>{t("common.cancel")}</Button>
       </section>
     {:else}
-      <div><Button variant="primary" disabled={!job.name || !activeProfile} {busy} onclick={() => askReplacement("start")}>{t("files.start")}</Button></div>
+      {#if job.name}<div><Button variant={job.result ? "secondary" : "primary"} disabled={!activeProfile} {busy} onclick={() => askReplacement("start")}>{t("files.start")}</Button></div>{/if}
       {#if job.phase === "cancelled"}<p role="status">{t("files.cancelled")}</p>{/if}
     {/if}
     {#if job.result}
-      <section class="result" aria-label={t("files.result")}>
+      <section class="card result" aria-label={t("files.result")}>
         <h2>{t("files.result")}</h2>
         <p class="muted">{t("files.duration", { duration: formatClock(job.result.duration_ms) })}</p>
         {#if !job.result.timestamps_available}<Banner tone="info">{t("files.no_timestamps")}</Banner>{/if}
@@ -188,7 +196,7 @@
           {#snippet children(id)}<textarea {id} readonly value={preview} rows="12" spellcheck="false" aria-busy={rendering}></textarea>{/snippet}
         </Field>
         <div class="actions">
-          <Button disabled={rendering} {busy} onclick={save}>{t("files.save")}</Button>
+          <Button variant="primary" disabled={rendering} {busy} onclick={save}>{t("files.save")}</Button>
           <Button disabled={rendering} {busy} onclick={copy}><Icon name="copy" />{t("common.copy")}</Button>
           <Button {busy} onclick={() => askReplacement("discard")}>{t("files.discard")}</Button>
         </div>
@@ -208,12 +216,13 @@
 <style>
   .files, .result, fieldset { display: flex; flex-direction: column; gap: var(--space-4); }
   .files :global(header) { margin-bottom: 0; }
-  .source, .actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-  .filename { overflow-wrap: anywhere; }
-  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  legend { font-size: var(--text-lg); font-weight: 600; padding: 0; margin-bottom: var(--space-3); }
-  .job, .result { border-top: 1px solid var(--border); padding-top: var(--space-4); }
-  .job p { margin-bottom: var(--space-3); }
+  .actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+  .source { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-6) var(--space-4); text-align: center; }
+  .source.chosen { flex-direction: row; padding: var(--space-3) var(--space-4); text-align: left; }
+  .source :global(svg) { color: var(--text-muted); }
+  .filename { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  fieldset { margin: 0; min-width: 0; }
+  section > p[role="status"] { margin-bottom: var(--space-3); }
   progress { width: 100%; accent-color: var(--accent); margin-bottom: var(--space-3); }
   textarea { width: 100%; min-height: 12rem; resize: vertical; font-family: var(--font-mono); }
 </style>

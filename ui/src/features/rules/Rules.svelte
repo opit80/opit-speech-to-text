@@ -41,8 +41,6 @@
   let warnings = $state<RuleWarning[]>([]);
   let tab = $state<"table" | "yaml">("yaml");
   let tablePack = $state<RulePack | null>(null);
-  let tableTab = $state<HTMLButtonElement>();
-  let yamlTab = $state<HTMLButtonElement>();
   let tryText = $state("");
   let preview = $state<RulesPreview | null>(null);
   let previewBusy = $state(false);
@@ -198,7 +196,7 @@
     }
   }
 
-  async function switchTab(next: "table" | "yaml", focus = false) {
+  async function switchTab(next: "table" | "yaml") {
     if (editorLocked || renderBusy || disposed) return;
     editorBusy = true;
     editorError = null;
@@ -215,22 +213,11 @@
       if (!disposed) {
         editorBusy = false;
         settleRulesChange();
-        if (focus) {
-          await tick();
-          if (!disposed) (tab === "table" ? tableTab : yamlTab)?.focus();
-        }
+        // The control used to get here is gone with the previous view.
+        await tick();
+        if (!disposed) document.querySelector<HTMLElement>(tab === "yaml" ? "#rules-yaml textarea" : "main h1")?.focus();
       }
     }
-  }
-
-  function tabKey(event: KeyboardEvent) {
-    let next: "table" | "yaml";
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") next = tab === "table" ? "yaml" : "table";
-    else if (event.key === "Home") next = "table";
-    else if (event.key === "End") next = "yaml";
-    else return;
-    event.preventDefault();
-    void switchTab(next, true);
   }
 
   async function editTable(pack: RulePack) {
@@ -324,38 +311,18 @@
 <div>
   <PageHeader title={t("rules.title")} />
   <div class="rules-sections">
-    <section class="card stack">
-      <Switch label={t("rules.numbers")} info={t("rules.numbers_hint")} checked={numbersView.checked}
-        disabled={configBusy || !app.config} onchange={(checked) => void setNumbers(checked)} />
-      {#if numbersError}<Banner tone="error">{numbersError}</Banner>{/if}
-    </section>
-    <details class="card advanced" open>
-      <summary>{t("rules.personal")}</summary>
-      <div class="stack advanced-body">
-      {#if changedElsewhere}
-        <Banner tone="warning">{t("rules.changed_elsewhere")}
-          {#snippet action()}<Button disabled={editorLocked || renderBusy} onclick={() => void syncEditor(true)}>{t("common.reload")}</Button>{/snippet}
-        </Banner>
-      {:else if dirty}<Banner tone="warning">{t("rules.unsaved")}</Banner>{/if}
-      <div class="tabs" role="tablist" aria-label={t("rules.editor")}>
-        <button type="button" id="rules-tab-table" role="tab" bind:this={tableTab} aria-selected={tab === "table"}
-          aria-controls="rules-panel-table" tabindex={tab === "table" ? 0 : -1} disabled={editorLocked || renderBusy}
-          onclick={() => void switchTab("table")} onkeydown={tabKey}>{t("rules.tab_table")}</button>
-        <button type="button" id="rules-tab-yaml" role="tab" bind:this={yamlTab} aria-selected={tab === "yaml"}
-          aria-controls="rules-panel-yaml" tabindex={tab === "yaml" ? 0 : -1} disabled={editorLocked || renderBusy}
-          onclick={() => void switchTab("yaml")} onkeydown={tabKey}>{t("rules.tab_yaml")}</button>
-      </div>
-      {#if editorBusy}<p class="muted" role="status">{t("common.loading")}</p>{/if}
-      <div id="rules-panel-table" role="tabpanel" aria-labelledby="rules-tab-table" hidden={tab !== "table"}>
-        {#if tab === "table" && tablePack}
-          <div class="stack">
-            {#if hasInlineComments(yamlText)}<Banner tone="info">{t("rules.inline_comments")}</Banner>{/if}
-            <fieldset disabled={editorLocked}><legend class="visually-hidden">{t("rules.editor")}</legend><RulesTable pack={tablePack} onchange={(pack) => void editTable(pack)} /></fieldset>
-            {#if editorError}<Banner tone="error">{editorError}</Banner>{/if}
-          </div>
-        {/if}
-      </div>
-      <div id="rules-panel-yaml" role="tabpanel" aria-labelledby="rules-tab-yaml" hidden={tab !== "yaml"}>
+    {#if changedElsewhere}
+      <Banner tone="warning">{t("rules.changed_elsewhere")}
+        {#snippet action()}<Button disabled={editorLocked || renderBusy} onclick={() => void syncEditor(true)}>{t("common.reload")}</Button>{/snippet}
+      </Banner>
+    {/if}
+    {#if editorBusy && !editorLoaded}<p class="muted" role="status">{t("common.loading")}</p>{/if}
+    {#if tab === "table" && tablePack}
+      {#if hasInlineComments(yamlText)}<Banner tone="info">{t("rules.inline_comments")}</Banner>{/if}
+      <fieldset disabled={editorLocked}><legend class="visually-hidden">{t("rules.editor")}</legend><RulesTable pack={tablePack} onchange={(pack) => void editTable(pack)} /></fieldset>
+      {#if editorError}<Banner tone="error">{editorError}</Banner>{/if}
+    {:else if editorLoaded || editorError}
+      <section class="card stack" id="rules-yaml">
         <Field label={t("rules.tab_yaml")} error={editorError}>
           {#snippet children(id, describedBy)}
             <textarea {id} class="mono" rows="18" spellcheck="false" bind:value={yamlText} disabled={editorLocked}
@@ -363,21 +330,25 @@
               aria-describedby={describedBy}></textarea>
           {/snippet}
         </Field>
-      </div>
-      {#if !editorLoaded && !editorBusy}<div><Button onclick={() => void loadEditor()}>{t("common.reload")}</Button></div>{/if}
-      {#if warnings.length}
-        <Banner tone="warning"><p>{t("rules.skipped")}</p><ul>{#each warnings as warning, index (index)}<li>{warning.pack_id}: {warning.message}</li>{/each}</ul></Banner>
-      {/if}
-      <div class="row editor-actions">
-        {#if dirty}<Button variant="ghost" disabled={editorLocked || renderBusy} onclick={() => void revert()}>{t("rules.revert")}</Button>{/if}
-        <Button variant="primary" busy={saveBusy} disabled={!dirty || editorLocked || renderBusy} onclick={() => void saveRules()}>{t("common.save")}</Button>
-      </div>
-    </div>
-    </details>
+        <div class="row">
+          {#if editorLoaded}<Button disabled={editorLocked || renderBusy} onclick={() => void switchTab("table")}>{t("rules.back_to_list")}</Button>
+          {:else if !editorBusy}<Button onclick={() => void loadEditor()}>{t("common.reload")}</Button>{/if}
+        </div>
+      </section>
+    {/if}
+    {#if warnings.length}
+      <Banner tone="warning"><p>{t("rules.skipped")}</p><ul>{#each warnings as warning, index (index)}<li>{warning.pack_id}: {warning.message}</li>{/each}</ul></Banner>
+    {/if}
 
-    <details class="card advanced" open={!!previewError}>
-      <summary>{t("rules.try")}</summary>
-      <div class="stack advanced-body">
+    <details class="card" open={!!previewError || !!contextError || !!budgetError || !!numbersError}>
+      <summary>{t("settings.advanced")}</summary>
+      <div class="advanced-body">
+      <section class="stack">
+        <Switch label={t("rules.numbers")} info={t("rules.numbers_hint")} checked={numbersView.checked}
+          disabled={configBusy || !app.config} onchange={(checked) => void setNumbers(checked)} />
+        {#if numbersError}<Banner tone="error">{numbersError}</Banner>{/if}
+      </section>
+      <section class="stack">
       <Field label={t("rules.try_input")} error={previewError}>
         {#snippet children(id, describedBy)}
           <textarea {id} rows="3" bind:value={tryText} aria-invalid={!!previewError}
@@ -398,12 +369,8 @@
           {/if}
         {/if}
       </div>
-      </div>
-    </details>
-
-    <details class="card advanced" open={!!contextError || !!budgetError}>
-      <summary>{t("rules.advanced_prompt")}</summary>
-      <div class="stack advanced-body">
+      </section>
+      <section class="stack">
       <Field label={t("rules.context")} info={t("rules.context_hint")} error={contextError}>
         {#snippet children(id, describedBy)}
           <textarea {id} rows="2" bind:value={contextText} disabled={configBusy || !app.config} onchange={() => void saveContext()}
@@ -424,15 +391,27 @@
           {#if budget.dropped_terms.length}<Banner tone="warning">{t("rules.dropped", { terms: budget.dropped_terms.join(", ") })}</Banner>{/if}
         {/if}
       </div>
-    </div>
+      </section>
+      {#if tab === "table"}<section><Button disabled={editorLocked || renderBusy} onclick={() => void switchTab("yaml")}>{t("rules.edit_yaml")}</Button></section>{/if}
+      </div>
     </details>
 
+    {#if dirty || saveBusy}
+      <div class="save-bar" role="status">
+        <span>{t("rules.unsaved")}</span>
+        <Button disabled={editorLocked || renderBusy} onclick={() => void revert()}>{t("rules.revert")}</Button>
+        <Button variant="primary" busy={saveBusy} disabled={!dirty || editorLocked || renderBusy} onclick={() => void saveRules()}>{t("common.save")}</Button>
+      </div>
+    {/if}
   </div>
 </div>
 
 <style>
-  summary { cursor: pointer; font-weight: 600; }
-  .advanced-body { margin-top: var(--space-4); }
+  summary { min-height: 24px; cursor: pointer; font-weight: 600; }
+  .advanced-body { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-4); }
+  .advanced-body > section + section { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+  .save-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+  .save-bar span { flex: 1; }
   .rules-sections { display: flex; flex-direction: column; gap: var(--space-4); }
   .hint { font-size: var(--text-sm); }
   textarea { width: 100%; }
@@ -443,13 +422,7 @@
   progress.full::-webkit-progress-value { background: var(--danger); }
   .prompt-text { background: var(--surface-2); padding: var(--space-3); border-radius: var(--radius-sm); }
   .prompt-text, .result-text, li { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--border); padding-bottom: var(--space-2); }
-  .tabs button { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: var(--space-2) var(--space-4); cursor: pointer; }
-  .tabs button:hover { background: var(--surface-2); }
-  .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-  .tabs button:disabled { opacity: 0.6; cursor: default; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  .editor-actions { justify-content: flex-end; }
   h3 { font-size: var(--text-md); }
   ul { padding-left: var(--space-5); margin: 0; }
 </style>

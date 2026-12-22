@@ -105,6 +105,7 @@ if (params.get("cleanup") === "true") {
 if (params.get("failed") === "true" && rows[0]) {
   Object.assign(rows[0], { status: "failed", raw_text: "", text: "", error_code: "rate_limited", audio_path: "audio/9.wav" });
 }
+let userRules = "schema: 1\nid: user\nname: User rules\nlanguage: tr\n";
 let paused = params.get("paused") === "true";
 const startingRecording = params.get("recording") === "true";
 let status: DictationStatus = {
@@ -255,7 +256,13 @@ mockIPC(async (command, payload) => {
       const selected = rows.filter(row => row.created_at_ms >= (sinceMs ?? -Infinity) && row.created_at_ms < untilMs);
       return { dictations: selected.length, successful: selected.length, audio_ms: selected.reduce((n,row) => n + row.audio_ms, 0), characters: selected.reduce((n,row) => n + Array.from(row.text).length, 0), average_latency_ms: selected.length ? selected.reduce((n,row) => n + row.latency_ms, 0) / selected.length : 0 };
     }
-    case "parse_user_rules": return { schema: 1, id: "user", name: "User rules", language: "tr", terms: ["GitHub"], corrections: {}, replacements: [] };
+    // JSON is valid YAML, so it stands in for the real renderer; the first text is the fixed sample.
+    case "parse_user_rules": {
+      const { yaml } = payload as { yaml: string };
+      return yaml.startsWith("{") ? JSON.parse(yaml) : { schema: 1, id: "user", name: "User rules", language: "tr", terms: ["GitHub", "Svelte"], corrections: { FiveM: ["fayfem", "five em"] }, replacements: [] };
+    }
+    case "render_user_rules": return JSON.stringify((payload as { pack: unknown }).pack, null, 2);
+    case "save_user_rules": userRules = (payload as { yaml: string }).yaml; return [];
     case "rules_preview": {
       const source = (payload as {text: string}).text;
       // A fixed example for visual review; Rust tests verify the real conversion.
@@ -304,7 +311,7 @@ mockIPC(async (command, payload) => {
       return;
     }
     case "prompt_budget": return { prompt: null, included_terms: [], dropped_terms: [], estimated_tokens: 0 };
-    case "get_user_rules": return "schema: 1\nid: user\nname: User rules\nlanguage: tr\n";
+    case "get_user_rules": return userRules;
     default: throw { code: "unavailable", message: "Read-only browser preview", kind: null };
   }
 }, { shouldMockEvents: true });

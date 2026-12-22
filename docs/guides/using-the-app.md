@@ -34,45 +34,46 @@ started from the app's own window goes to the clipboard instead of being pasted.
 
 The latest dictation stays on the clipboard by default, and each new dictation replaces it. To bring
 back the previous clipboard after automatic pasting, enable **Restore the clipboard after pasting**
-in Settings → Advanced → Text insertion and overlay.
+in Settings → Text insertion.
 
 ## Pages
 
-The sidebar has Home, History, Files, Rules, Profiles and Settings. Usage opens from the History
-header.
+The sidebar has Dictate, Files, Dictionary and Settings.
 
 | Page | What it does |
 |---|---|
-| Home | Dictation status, a start/stop button, a profile switch when two or more profiles exist, and up to five latest dictations. Warns when the active profile has no API key. |
-| History | Search every dictation (Turkish letters match loosely: `ı`/`i`, `ş`/`s` …), copy, delete, clear, and play the audio when audio saving is on. Select a misrecognised word and use **Add correction rule** to fix it in future dictations, with a before/after preview. |
-| Files | Transcribe an audio or video file with the active profile while dictation stays available. See [File transcription](file-transcription.md). |
-| Rules | Edit personal rules (`user.yaml`) as a table or raw YAML. Expand **Try on text** to preview changes, or the context section to set a context sentence and inspect the prompt budget. |
-| Profiles | Transcription providers from presets: base URL, model, language, prompt options and a fallback profile. Store or remove the API key and test the connection. |
-| Settings | Dictation, General, History and privacy, AI cleanup, Updates and about, and Advanced. |
-| Usage (from the History header) | Dictation count, total recording time, written characters and average processing time for today, the last seven local calendar days or all retained history. Deleted records disappear from the totals; dictations made with history off are not counted. This is local activity, not provider billing or quota. |
+| Dictate | A start/stop button with the current state, a service switch when two or more transcription services exist, a style switch when AI cleanup is on, and every stored dictation below, grouped by day. Search matches Turkish letters loosely (`ı`/`i`, `ş`/`s` …). Each dictation is one line with a copy button; open it to read all of it, edit it, delete it, play its audio when audio saving is on, or select a misrecognised word and use **Add to dictionary**. Warns when the active service has no API key. |
+| Files | Transcribe an audio or video file with the active service while dictation stays available. See [File transcription](file-transcription.md). |
+| Dictionary | Words to spell correctly and misheard words with their correction, stored in `user.yaml`. **Replacements and silence phrases** holds the remaining rules. **Advanced** has number spelling, a text preview, the context sentence with its prompt budget, and raw YAML editing. |
+| Settings | Seven pages, each showing its current value in the list: Shortcuts, Microphone and recording, Transcription service, AI, Text insertion, History and privacy, and General. |
 
 Closing the window keeps the app running in the tray; open it again from the tray icon.
 
 ## Settings
 
-Most Settings controls save immediately. AI cleanup, Ask, profiles and the rules editor have a
-**Save** button.
+Most Settings controls save immediately. AI cleanup, Ask, transcription services and the dictionary
+have a **Save** button.
 
-**Simplified controls.** Settings keeps dictation, general, privacy and update controls open. AI
-cleanup and Advanced start collapsed; errors reveal the affected controls. Extra shortcuts, recording
-and media options, text insertion, history limits, Ask, per-app rules and folders are in Advanced.
-Style shortcuts are in each style editor's **More** section. Profile editors keep language visible
-and put format, processing and fallback options under **More**. Personal rules open by default; text
-preview and context/prompt details expand on demand. Hidden settings retain their saved values and
-continue to apply.
+| Settings page | What it holds |
+|---|---|
+| Shortcuts | Every shortcut in one list, the shortcut switch and the toggle or push-to-talk mode. |
+| Microphone and recording | Microphone and its test, recording limit, live text, sounds, status overlay position and other apps' sound. |
+| Transcription service | Services from presets: base URL, model, language, prompt options and a fallback service. Store or remove the API key and test the connection. |
+| AI | AI cleanup, its styles, the translation language, and Ask on its own page. |
+| Text insertion | How text is inserted, what happens afterwards, and per-app rules on their own page. |
+| History and privacy | What is stored and for how long, clearing the history, and Usage: dictation count, recording time, written characters and average processing time. Usage counts only retained history; it is not provider billing or quota. |
+| General | Interface language, theme, startup, updates and folders. |
+
+Style shortcuts are in each style editor's **More** section. Service forms keep format, processing and
+fallback options under **More**. Hidden settings retain their saved values and continue to apply.
 
 **AI cleanup** is optional. Saving a working key turns it on; see [AI cleanup](ai-cleanup.md).
 
 **Media while recording.** **Pause or lower media while recording** is on by default. Its mode, in
-Settings → Advanced → Recording and media, defaults to lowering (ducking) other apps' volume to 50%
+Settings → Microphone and recording, defaults to lowering (ducking) other apps' volume to 50%
 of their own level; **Pause** pauses media that is playing and resumes only that afterwards.
 
-**Number spelling.** Rules → **Write numbers as words** spells standalone integers in Turkish or
+**Number spelling.** Dictionary → Advanced → **Write numbers as words** spells standalone integers in Turkish or
 English, following the profile that produced the transcript (including fallback). It defaults off,
 needs the profile's **Apply rules** option, preserves the raw transcript, and leaves dates, times,
 decimals, leading-zero identifiers and unsupported languages unchanged. For example, `12 kişi`
@@ -127,11 +128,11 @@ Turning the switch off removes the entry.
 ## Updates
 
 The Windows installer and the Linux AppImage update themselves. The app asks GitHub for a newer
-version 20 seconds after it starts and then once a day while it runs. Settings → Updates and about
+version 20 seconds after it starts and then once a day while it runs. Settings → General
 → **Check for updates automatically** controls this; turn it off and the app never contacts GitHub
 on its own (**Check now** still works).
 
-When a newer version exists, a banner and Settings → Updates and about offer **Install and
+When a newer version exists, a banner and Settings → General offer **Install and
 restart**. The app downloads the update, checks its signature against the key built into it, and
 installs it: on Windows it runs the installer with a small progress window, on Linux it replaces
 the AppImage. It then starts again. Your settings, history, rules and API keys are kept. The button
@@ -206,7 +207,7 @@ Linux builds ship as an AppImage and a deb package. The owner has used the app o
   the paste keys through libei, then tries `ydotool`, then leaves the text on the clipboard with a
   notification. Each app launch asks for the portal permission on its first paste. On X11 it uses
   XTest. The clipboard uses `wl-clipboard` on Wayland and `xclip` on X11. The **Type** paste method
-  is not offered. Results that could not be delivered stay on Home for this session.
+  is not offered. Results that could not be delivered stay on the Dictate page for this session.
 - **Overlay.** A native GTK status panel: a layer-shell surface on Wayland compositors that support
   it, a dock window on X11. Without a supported surface, status appears as notifications.
 - **Tray.** GNOME needs an AppIndicator extension for the tray icon. Without a tray, the main window

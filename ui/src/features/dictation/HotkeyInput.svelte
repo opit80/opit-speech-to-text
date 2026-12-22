@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
   import { onHotkeyCaptureIntercepted, type UnlistenFn } from "../../lib/bridge/events";
   import { app, errorText, t } from "../../lib/state/app.svelte";
@@ -25,10 +25,12 @@
     target?: HotkeyTarget;
     /** An unsaved config draft to check conflicts against. */
     config?: AppConfig;
+    /** Listen for keys as soon as the input appears (Windows only). */
+    autoCapture?: boolean;
     onerrorchange?: (error: string | null) => void;
     onchange: (keys: string[]) => void | Promise<void>;
   }
-  let { keys, onchange, label, info, optional = false, clearLabel, target, config, onerrorchange }: Props = $props();
+  let { keys, onchange, label, info, optional = false, clearLabel, target, config, autoCapture = false, onerrorchange }: Props = $props();
 
   async function validate(combo: string[]) {
     const problem = comboProblem(combo, app.capabilities?.platform);
@@ -224,6 +226,8 @@
     await tick();
     box?.focus();
   }
+
+  $effect(() => { untrack(() => { if (autoCapture) void startCapture(); }); });
 
   /** Ends the capture for any reason and resumes the hook. */
   function stopCapture() {

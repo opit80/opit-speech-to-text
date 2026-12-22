@@ -1,6 +1,6 @@
 <script lang="ts">
   interface Props {
-    name: "mic" | "stop" | "x" | "retry" | "copy" | "trash" | "play" | "pause" | "search" | "home" | "history" | "files" | "rules" | "profiles" | "settings" | "usage" | "check" | "warning" | "plus" | "key" | "wand" | "pencil" | "info" | "up" | "down";
+    name: "mic" | "stop" | "x" | "retry" | "copy" | "trash" | "play" | "pause" | "search" | "home" | "history" | "files" | "rules" | "profiles" | "settings" | "usage" | "check" | "warning" | "plus" | "key" | "wand" | "pencil" | "info" | "up" | "down" | "left" | "right" | "keyboard" | "insert" | "shield";
     size?: number;
   }
   let { name, size = 16 }: Props = $props();
@@ -30,6 +30,11 @@
     info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v6M12 7.5v.01",
     up: "m6 15 6-6 6 6",
     down: "m6 9 6 6 6-6",
+    left: "m15 6-6 6 6 6",
+    right: "m9 6 6 6-6 6",
+    keyboard: "M2 6h20v12H2ZM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10",
+    insert: "M9 4h2l1 1 1-1h2M9 20h2l1-1 1 1h2M12 5v14M8 8H3v8h5M16 8h5v8h-5",
+    shield: "M12 3 4 6v6c0 5 4 8 8 9 4-1 8-4 8-9V6ZM9 12l2 2 4-4",
   };
 </script>
 

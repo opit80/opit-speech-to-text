@@ -268,7 +268,7 @@ impl Lang {
     }
 
     pub fn user_rules_broken(self) -> &'static str {
-        self.pick("Personal rules could not be read", "Kişisel kurallar okunamadı")
+        self.pick("The dictionary could not be read", "Sözlük okunamadı")
     }
 
     pub fn update_installing(self) -> &'static str {
@@ -282,7 +282,7 @@ impl Lang {
     pub fn error(self, kind: ErrorKind) -> &'static str {
         use ErrorKind::*;
         match kind {
-            MissingKey => self.pick("No API key for this profile", "Bu profil için API anahtarı yok"),
+            MissingKey => self.pick("No API key for this service", "Bu hizmet için API anahtarı yok"),
             InvalidKey => self.pick("API key is invalid", "API anahtarı geçersiz"),
             PaymentRequired => self.pick(
                 "The provider account has a billing or credit problem",
@@ -324,7 +324,7 @@ impl Lang {
     }
 
     pub fn tray_profile(self) -> &'static str {
-        self.pick("Profile", "Profil")
+        self.pick("Transcription service", "Yazıya dökme hizmeti")
     }
 
     pub fn tray_style(self) -> &'static str {

@@ -25,7 +25,7 @@ OpenAI-compatible server), so there is no account, no subscription and no server
 between.
 
 <p align="center">
-  <img src="docs/assets/readme/recording.webp" width="88%" alt="The app's Home page while it listens: a red stop button, a live waveform and the latest dictations below.">
+  <img src="docs/assets/readme/recording.webp" width="88%" alt="The app's Dictate page while it listens: a red stop button, a live waveform and the latest dictations below.">
 </p>
 
 ## How it works
@@ -80,7 +80,7 @@ through language, provider, microphone and shortcut.
 - **English and Turkish** interface, light and dark themes, and signed in-app updates.
 
 <p align="center">
-  <img src="docs/assets/readme/history.webp" width="49%" alt="History page with searchable dictations and copy, edit, AI rewrite and delete actions.">
+  <img src="docs/assets/readme/history.webp" width="49%" alt="Dictation history with search and copy, edit, AI rewrite and delete actions.">
   <img src="docs/assets/readme/settings.webp" width="49%" alt="Settings page with the shortcut, mode, microphone and text insertion options.">
 </p>
 

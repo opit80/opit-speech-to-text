@@ -8,12 +8,10 @@
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
-  import HotkeyInput from "../dictation/HotkeyInput.svelte";
   import Select from "../../lib/components/Select.svelte";
   import Switch from "../../lib/components/Switch.svelte";
 
   let draft = $state<AskConfig>(untrack(() => structuredClone($state.snapshot(app.config!.ask))));
-  let keys = $state<string[]>(untrack(() => [...app.config!.hotkey.ask_keys]));
   let statuses = $state<AgentStatus[]>([]);
   let loaded = $state(false);
   let busy = $state(false);
@@ -54,8 +52,7 @@
     try {
       await storeKey();
       const config = $state.snapshot(draft);
-      const askKeys = [...keys];
-      await saveConfig((c) => { c.ask = config; c.hotkey.ask_keys = askKeys; });
+      await saveConfig((c) => { c.ask = config; });
       if (!disposed) toast(t("common.saved"));
     } catch (e) { if (!disposed) error = errorText(e); }
     finally { if (!disposed) busy = false; }
@@ -74,10 +71,6 @@
 
 <form class="stack" onsubmit={(event) => { event.preventDefault(); void save(); }}>
   <fieldset class="stack" disabled={busy}>
-    <HotkeyInput {keys} optional target="ask" label={t("ask.shortcut")} info={t(app.capabilities?.platform === "linux" ? "ask.shortcut_hint_linux" : "ask.shortcut_hint")} onchange={async (value) => {
-      if (app.capabilities?.platform === "linux") await saveConfig((c) => { c.hotkey.ask_keys = value; });
-      keys = value;
-    }} />
     <Select label={t("ask.agent")} info={t("ask.privacy")} value={draft.agent} options={agents} onchange={(value) => { draft.agent = value as AskAgent; result = null; }} />
     <p class="muted" role="status">{!loaded ? t("common.loading") : installed ? t("ask.available") : t("ask.missing")}</p>
     {#if draft.agent === "chat"}

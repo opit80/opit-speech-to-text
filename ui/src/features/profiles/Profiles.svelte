@@ -10,7 +10,6 @@
   import Button from "../../lib/components/Button.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
   import Icon from "../../lib/components/Icon.svelte";
-  import PageHeader from "../../lib/components/PageHeader.svelte";
   import ProfileForm, { KeySaveError } from "./ProfileForm.svelte";
 
   interface Editing {
@@ -195,11 +194,9 @@
 <svelte:window onclick={windowClick} onkeydown={windowKey} />
 
 <div>
-  <PageHeader title={t("profiles.title")}>
-    {#snippet actions()}
       {#if !editing}
         <div class="add" bind:this={menu}>
-          <Button variant="primary" aria-expanded={menuOpen} aria-controls="profile-presets"
+          <Button aria-expanded={menuOpen} aria-controls="profile-presets"
             busy={presetsBusy} disabled={!presets.length} onclick={() => menuOpen = !menuOpen}>
             <Icon name="plus" />{t("profiles.add")}
           </Button>
@@ -210,8 +207,6 @@
           </ul>
         </div>
       {/if}
-    {/snippet}
-  </PageHeader>
 
   {#if editing}
     {#key editing.session}
@@ -247,8 +242,7 @@
               </div>
             </div>
             <div class="details">
-              {#if profile.provider !== "local_whisper"}<p class="mono muted url">{profile.base_url}</p>{/if}
-              <p class="mono">{profile.model}</p>
+              <p class="muted">{profile.model}</p>
             </div>
             <div class="row">
               {#if !active}
@@ -257,10 +251,7 @@
                 </Button>
               {/if}
               <Button onclick={() => startEdit(profile)}>{t("common.edit")}</Button>
-              <Button variant="ghost" disabled={active} title={active ? t("profiles.cannot_delete_active") : undefined}
-                onclick={() => askDelete(profile)}>
-                <Icon name="trash" />{t("common.delete")}
-              </Button>
+              {#if !active}<Button variant="ghost" onclick={() => askDelete(profile)}><Icon name="trash" />{t("common.delete")}</Button>{/if}
             </div>
           </li>
         {/each}
@@ -281,7 +272,7 @@
 </Dialog>
 
 <style>
-  .add { position: relative; }
+  .add { position: relative; display: flex; justify-content: flex-end; margin-bottom: var(--space-3); }
   .menu { position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 5; min-width: 260px; margin: 0; padding: var(--space-1); list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
   .menu[hidden] { display: none; }
   .menu button { display: block; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; }
@@ -293,5 +284,4 @@
   .badge.success { background: var(--success-bg); border-color: var(--success-bg); }
   .badge.warning { background: var(--warning-bg); border-color: var(--warning-bg); }
   .details { display: flex; flex-direction: column; gap: var(--space-1); }
-  .url { overflow-wrap: anywhere; }
 </style>

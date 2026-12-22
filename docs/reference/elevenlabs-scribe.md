@@ -1,6 +1,6 @@
 # ElevenLabs Scribe v2 in Opit Speech to Text
 
-Choose **Profiles > Add profile > ElevenLabs Scribe v2**, paste the API key, save,
+Choose **Settings > Transcription service > Add service > ElevenLabs Scribe v2**, paste the API key, save,
 then select **Make active**. The existing Groq/OpenAI profiles remain available.
 The key is stored in Windows Credential Manager; config only stores its reference.
 

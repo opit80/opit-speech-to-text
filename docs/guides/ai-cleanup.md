@@ -8,7 +8,7 @@ numbers and facts: a model can still make mistakes.
 
 ## Set up
 
-Expand **Settings → AI cleanup**, choose a service, enter its API key and choose **Save**
+Open **Settings → AI**, choose a service, enter its API key and choose **Save**
 (or **Test cleanup**). Saving a newly entered key runs a connection test in the same step; if the
 test succeeds, cleanup is turned on for you. A key-free connection (for example a local server
 with **Needs API key** off) is tested and turned on the same way when you save it. A failed test
@@ -69,7 +69,7 @@ instructions that explicitly preserve the original language. Provider-detected
 language wins, followed by the successful transcription profile's language and
 then the interface language. A plain-text custom system prompt replaces the
 built-in instructions; the glossary is appended either way. Settings lists cleanup styles
-with add and edit actions. Choose the active style on Home or from the tray. Each style editor puts its name and prompt first, with
+with add and edit actions. Choose the active style on the Dictate page or from the tray. Each style editor puts its name and prompt first, with
 model, cycling and shortcut options under **More**. Built-in styles provide
 **Restore default prompt**. Overrides can change model behavior, so retain the meaning, language and instruction-isolation
 requirements if writing your own prompt.
