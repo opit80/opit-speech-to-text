@@ -19,6 +19,9 @@ pub struct CatalogService {
     /// Models that reject a `temperature` setting.
     #[serde(skip_serializing)]
     fixed_temperature: Vec<String>,
+    /// Models that answer without thinking first, or have no room for it in their output limit.
+    #[serde(skip_serializing)]
+    direct: Vec<String>,
     /// None for programs on this computer, which need no key.
     #[serde(default)]
     pub api_key_ref: Option<String>,
@@ -44,10 +47,22 @@ pub fn catalog() -> &'static [CatalogService] {
     &CATALOG
 }
 
+fn services_at(base_url: &str) -> impl Iterator<Item = &'static CatalogService> {
+    let base_url = base_url.trim().trim_end_matches('/');
+    catalog().iter().filter(move |s| s.base_url == base_url)
+}
+
 /// Whether a request must leave the sampling temperature to the service.
 pub(super) fn fixed_temperature(base_url: &str, model: &str) -> bool {
-    let base_url = base_url.trim().trim_end_matches('/');
-    catalog().iter().any(|s| s.base_url == base_url && s.fixed_temperature.iter().any(|m| m == model.trim()))
+    services_at(base_url).any(|s| s.fixed_temperature.iter().any(|m| m == model.trim()))
+}
+
+/// Whether the model may think before it answers, which counts against the answer's token limit.
+/// A model missing from a known service is probably newer than the list, so it may; nothing is
+/// assumed about other servers.
+pub(super) fn may_reason(base_url: &str, model: &str) -> bool {
+    let mut services = services_at(base_url).peekable();
+    services.peek().is_some() && services.all(|s| !s.direct.iter().any(|m| m == model.trim()))
 }
 
 #[cfg(test)]
@@ -87,6 +102,16 @@ mod tests {
             assert_eq!(service.base_url, preset.config.base_url);
             assert_eq!(service.api_key_ref, preset.config.api_key_ref);
         }
+    }
+
+    #[test]
+    fn listed_services_may_reason_unless_the_model_is_known_not_to() {
+        let fireworks = "https://api.fireworks.ai/inference/v1";
+        assert!(may_reason(&format!("{fireworks}/ "), "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast"));
+        assert!(may_reason(fireworks, "a-model-newer-than-the-list"));
+        assert!(!may_reason("https://api.openai.com/v1", " gpt-4.1-mini"));
+        assert!(!may_reason("https://api.groq.com/openai/v1", "llama-3.1-8b-instant"));
+        assert!(!may_reason("http://127.0.0.1:1/v1", "some-model"));
     }
 
     #[test]

@@ -152,17 +152,17 @@ impl CleanupClient {
 
     pub(super) fn output_budget(&self, input_len: usize) -> usize {
         let base = if self.allows_expansion() {
-            // A token per allowed character also leaves room for non-English output.
+            // A token per allowed character also leaves room for non-English output and for thinking.
             self.output_limit(input_len)
         } else {
             input_len.saturating_mul(2).saturating_add(128)
         };
-        self.with_reasoning_headroom(base)
+        let reasons = self.reasoning_effort().is_some() || (!self.allows_expansion() && self.may_reason());
+        with_headroom(base, reasons)
     }
 
-    fn with_reasoning_headroom(&self, base: usize) -> usize {
-        let headroom = if self.reasoning_effort().is_some() { 4096 } else { 0 };
-        base.saturating_add(headroom).min(16384)
+    fn may_reason(&self) -> bool {
+        self.reasoning_effort().is_some() || catalog::may_reason(&self.config.base_url, &self.config.model)
     }
 
     fn custom_instructions(&self) -> bool {
@@ -207,7 +207,7 @@ impl CleanupClient {
 
     /// File jobs retain their marker-aware prompt, bare input and editing-only limits.
     pub(crate) async fn clean_subtitles(&self, text: &str, system: &str) -> Result<String, CleanupError> {
-        let max_tokens = self.with_reasoning_headroom(text.len().saturating_mul(2).saturating_add(128).max(2048));
+        let max_tokens = with_headroom(text.len().saturating_mul(2).saturating_add(128).max(2048), self.may_reason());
         let answer = self.edit(text, system, max_tokens, &CleanupStats::default()).await?;
         strip_answer_with_limit(&answer, editing_limit(text.chars().count()))
     }
@@ -334,6 +334,11 @@ impl CleanupClient {
     }
 }
 
+/// Thinking counts against the same limit as the answer.
+fn with_headroom(base: usize, reasons: bool) -> usize {
+    base.saturating_add(if reasons { 4096 } else { 0 }).min(16384)
+}
+
 /// Reasoning models reject a chosen temperature, and OpenAI also renamed their token limit.
 fn adapt_body(body: &mut serde_json::Value, base_url: &str, model: &str, max_tokens: usize) {
     let mut limit = "max_tokens";
@@ -378,6 +383,27 @@ async fn inspect_rejection(mut response: reqwest::Response, request_deadline: to
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_gets_its_own_tokens_even_without_an_effort_setting() {
+        let budget = |base_url: &str, model: &str, effort: Option<&str>| {
+            let config = CleanupConfig {
+                base_url: base_url.into(),
+                model: model.into(),
+                api_key_ref: None,
+                reasoning_effort: effort.map(Into::into),
+                ..Default::default()
+            };
+            CleanupClient::new(config, None).unwrap().output_budget(213)
+        };
+        let fireworks = "https://api.fireworks.ai/inference/v1";
+        let deepseek = "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast";
+        assert_eq!(budget(fireworks, deepseek, None), 554 + 4096);
+        assert_eq!(budget(fireworks, deepseek, Some("low")), 554 + 4096);
+        assert_eq!(budget("https://api.openai.com/v1", "gpt-4.1-mini", None), 554);
+        assert_eq!(budget("http://127.0.0.1:11434/v1", "any", None), 554);
+        assert_eq!(budget("http://127.0.0.1:11434/v1", "any", Some("low")), 554 + 4096);
+    }
 
     #[test]
     fn requests_fit_reasoning_models_without_changing_the_others() {
