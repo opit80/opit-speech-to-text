@@ -5,6 +5,7 @@
   import { onFileProgress } from "../../lib/bridge/events";
   import { acceptFileSnapshot, fileRunning, mergeFileEvent } from "./files";
   import { formatClock } from "../../lib/utils/format";
+  import { rise } from "../../lib/utils/motion";
   import type { FileOutputFormat, FileState } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
@@ -146,7 +147,7 @@
       {#if canSpeakers}<Switch checked={speakers} label={t("files.speakers")} info={t("files.speakers_hint")} onchange={(value) => speakers = value} />{/if}
     </fieldset>
     {#if running}
-      <section class="job" aria-label={t("files.progress")} aria-busy="true">
+      <section class="job" in:rise aria-label={t("files.progress")} aria-busy="true">
         <p role="status">{job.phase === "decoding" ? t("files.decoding") : job.phase === "cancelling" ? t("files.cancelling") : t("files.chunk", { n: job.progress?.chunk ?? 0, total: job.progress?.chunks ?? 0, percent: job.progress?.percent ?? 0 })}</p>
         {#if job.progress}<progress aria-label={t("files.progress")} max="100" value={job.progress.percent}></progress>{/if}
         <Button disabled={job.phase === "cancelling"} {busy} onclick={cancel}>{t("common.cancel")}</Button>
@@ -156,7 +157,7 @@
       {#if job.phase === "cancelled"}<p role="status">{t("files.cancelled")}</p>{/if}
     {/if}
     {#if job.result}
-      <section class="result" aria-label={t("files.result")}>
+      <section class="result" in:rise aria-label={t("files.result")}>
         <h2>{t("files.result")}</h2>
         <p class="muted">{t("files.duration", { duration: formatClock(job.result.duration_ms) })}</p>
         {#if !job.result.timestamps_available}<Banner tone="info">{t("files.no_timestamps")}</Banner>{/if}
@@ -193,6 +194,6 @@
   legend { font-size: var(--text-lg); font-weight: 600; padding: 0; margin-bottom: var(--space-3); }
   .job, .result { border-top: 1px solid var(--border); padding-top: var(--space-4); }
   .job p { margin-bottom: var(--space-3); }
-  progress { width: 100%; accent-color: var(--accent); margin-bottom: var(--space-3); }
+  progress { width: 100%; margin-bottom: var(--space-3); }
   textarea { width: 100%; min-height: 12rem; resize: vertical; font-family: var(--font-mono); }
 </style>

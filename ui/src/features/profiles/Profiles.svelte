@@ -4,6 +4,7 @@
   import { app, errorText, saveConfig, t } from "../../lib/state/app.svelte";
   import type { MessageKey } from "../../lib/i18n";
   import { supportsLiveText, uniqueProfileId } from "./profiles";
+  import { leave, rise, shift } from "../../lib/utils/motion";
   import { toast } from "../../lib/state/toast.svelte";
   import type { Profile } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -219,7 +220,7 @@
       <ProfileForm profile={editing.profile} all={profiles} isNew={editing.isNew} onsave={saveProfile} oncancel={closeForm} />
     {/key}
   {:else}
-    <div class="stack">
+    <div class="stack" in:rise>
       {#if presetsError}
         <Banner tone="error">
           {presetsError}
@@ -232,11 +233,11 @@
         {#each profiles as profile (profile.id)}
           {@const active = profile.id === activeId}
           {@const fallback = profiles.find((p) => p.id === profile.fallback_profile_id)}
-          <li class="card stack">
+          <li class="card stack" in:rise out:leave animate:shift>
             <div class="head">
               <h2>{profile.name}</h2>
               <div class="badges">
-                {#if active}<span class="badge success">{t("profiles.active")}</span>{/if}
+                {#if active}<span class="badge success" in:rise>{t("profiles.active")}</span>{/if}
                 {#if liveText && supportsLiveText(profile.provider)}<span class="badge">{t("profiles.live_badge")}</span>{/if}
                 {#if profile.api_key_ref && keyState[profile.api_key_ref] === false}
                   <span class="badge warning"><Icon name="key" size={12} />{t("profiles.no_key")}</span>
@@ -284,8 +285,9 @@
 <style>
   .add { position: relative; }
   .menu { position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 5; min-width: 260px; margin: 0; padding: var(--space-1); list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .menu { animation: rise-in var(--motion) var(--ease-out); }
   .menu[hidden] { display: none; }
-  .menu button { display: block; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; }
+  .menu button { display: block; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out); }
   .menu button:hover { background: var(--surface-2); }
   .profiles { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }

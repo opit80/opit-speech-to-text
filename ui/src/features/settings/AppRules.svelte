@@ -7,6 +7,7 @@
     ruleSummary, upsertRule, type ExeProblem, type SummaryPart,
   } from "./app-rules";
   import { styleDisplayName } from "../dictation/styles";
+  import { hold, leave, rise, shift } from "../../lib/utils/motion";
   import { toast } from "../../lib/state/toast.svelte";
   import type { AppRule, PasteAfter, PasteMethod, RunningApp } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -257,7 +258,7 @@
     <ul aria-label={t("app_rules.list")}>
       {#each view.rules as rule, index (rule.id)}
         {@const name = ruleName(rule)}
-        <li>
+        <li in:rise out:leave animate:shift>
           <div class="main">
             <Switch label={rule.exe} ariaLabel={name} checked={rule.enabled} onchange={(v) => setRuleEnabled(rule.id, v)} />
             <span class="meta muted">
@@ -286,7 +287,7 @@
 
 <Dialog bind:open={editOpen} title={editTitle} onclose={closeDialog}>
   {#if draft}
-    <form id={formId} class="stack" novalidate onsubmit={(e) => { e.preventDefault(); void saveRule(); }}>
+    <form id={formId} class="stack" out:hold novalidate onsubmit={(e) => { e.preventDefault(); void saveRule(); }}>
       <fieldset class="stack" disabled={saving}>
         <div class="picker">
           <div class="grow">
@@ -331,7 +332,7 @@
 
 <Dialog bind:open={deleteOpen} title={t("app_rules.delete_title")} onclose={() => { if (deleteBusy) deleteOpen = true; else deleting = null; }}>
   <div class="stack">
-    {#if deleting}<p>{t("app_rules.delete_body", { app: ruleName(deleting) })}</p>{/if}
+    {#if deleting}<p out:hold>{t("app_rules.delete_body", { app: ruleName(deleting) })}</p>{/if}
     {#if deleteError}<Banner tone="error">{deleteError}</Banner>{/if}
   </div>
   {#snippet actions()}

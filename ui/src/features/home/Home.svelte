@@ -6,6 +6,7 @@
   import { app, errorText, loadStyleDefaults, setActiveStyle, t } from "../../lib/state/app.svelte";
   import { onHistoryAdded, onPendingResultsChanged } from "../../lib/bridge/events";
   import { formatDateTime, formatSeconds } from "../../lib/utils/format";
+  import { leave, rise, shift } from "../../lib/utils/motion";
   import { formatCombo } from "../dictation/hotkey";
   import { navigate } from "../../lib/navigation/router.svelte";
   import { styleDisplayName } from "../dictation/styles";
@@ -261,7 +262,7 @@
       <Banner tone="warning">{t("settings.no_tray_linux")}</Banner>
     {/if}
     {#if app.capabilities?.platform === "linux" && (pending.results.length > 0 || recoveryLoading || recoveryError)}
-      <section class="card stack" aria-labelledby="pending-results-title" aria-busy={recoveryLoading}>
+      <section class="card stack" in:rise aria-labelledby="pending-results-title" aria-busy={recoveryLoading}>
         <h2 id="pending-results-title">{t("home.pending_title")}</h2>
         <p class="muted">{t("home.pending_body")}</p>
         {#if recoveryLoading}<p role="status">{t("common.loading")}</p>{/if}
@@ -272,7 +273,7 @@
         {/if}
         <ul class="recent-list">
           {#each pending.results as item (item.id)}
-            <li>
+            <li in:rise out:leave animate:shift>
               <p class="recovery-text">{item.text}</p>
               <div class="row">
                 <Button disabled={recoveryBusy !== null} onclick={() => void recoveryAction(item, false)}>{t("common.copy")}</Button>
@@ -310,7 +311,7 @@
     </DictationControl>
 
     {#if (app.config?.profiles.length ?? 0) >= 2 || app.config?.cleanup.enabled || profileError || keyError || missingKey}
-    <section class="card stack" aria-label={t("home.profile")} aria-busy={profileBusy || keyBusy || styleBusy}>
+    <section class="card stack" in:rise aria-label={t("home.profile")} aria-busy={profileBusy || keyBusy || styleBusy}>
       {#if (app.config?.profiles.length ?? 0) >= 2}
       <Select label={t("home.profile")}
         bind:value={selectedProfile, (id) => void setProfile(id)}
@@ -353,7 +354,7 @@
           {:else if recent.length}
             <ul class="recent-list">
               {#each recent as item (item.id)}
-                <li>
+                <li in:rise out:leave animate:shift>
                   <div class="dictation-content">
                     <div class="metadata muted">
                       <time datetime={new Date(item.created_at_ms).toISOString()}>{formatDateTime(item.created_at_ms, app.lang)}</time>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { t } from "../state/app.svelte";
+  import { reveal } from "../utils/motion";
   import Icon from "./Icon.svelte";
   interface Props {
     tone: "info" | "warning" | "error" | "success";
@@ -11,7 +12,7 @@
   let { tone, children, action, ondismiss }: Props = $props();
 </script>
 
-<div class="banner {tone}" role={tone === "warning" || tone === "error" ? "alert" : "status"}>
+<div class="banner {tone}" role={tone === "warning" || tone === "error" ? "alert" : "status"} transition:reveal>
   <div class="message">{@render children()}</div>
   {#if action}<div class="action">{@render action()}</div>{/if}
   {#if ondismiss}
@@ -27,6 +28,7 @@
   .success { background: var(--success-bg); }
   .message { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .action { flex-shrink: 0; }
-  .dismiss { display: inline-flex; padding: var(--space-1); border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+  .dismiss { display: inline-flex; padding: var(--space-1); border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
   .dismiss:hover { background: var(--surface-2); }
+  .dismiss:active { transform: scale(0.9); }
 </style>

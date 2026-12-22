@@ -38,6 +38,7 @@
   const FORM = "setup-step-form";
 
   let step = $state(0);
+  let direction = $state(1);
   let canNext = $state(false);
   let finishBusy = $state(false);
   let providerSaving = $state(false);
@@ -56,6 +57,7 @@
     if (finishBusy || disposed) return;
     canNext = false;
     providerSaving = false;
+    direction = next < step ? -1 : 1;
     step = next;
     await tick();
     if (!disposed) heading?.focus();
@@ -103,8 +105,8 @@
     </ol>
   </div>
 
-  <section class="card stack step" aria-labelledby="setup-step-title">
-    <h2 tabindex="-1" bind:this={heading}><InfoTip text={stepInfo ? t(stepInfo) : undefined}><span id="setup-step-title">{t(STEPS[step].title)}</span></InfoTip></h2>
+  <section class="card stack step" aria-labelledby="setup-step-title" style:--direction={direction}>
+    <h2 tabindex="-1" bind:this={heading}>{#key step}<span class="step-title"><InfoTip text={stepInfo ? t(stepInfo) : undefined}><span id="setup-step-title">{t(STEPS[step].title)}</span></InfoTip></span>{/key}</h2>
     <Current onnext={advanceFrom(step)} bind:canNext form={FORM}
       onsavingchange={(saving) => { providerSaving = saving; }} />
   </section>
@@ -129,19 +131,25 @@
 
 <style>
   .setup { display: flex; flex-direction: column; gap: var(--space-5); max-width: var(--content); min-height: 100vh; margin: 0 auto; padding: var(--space-6) var(--space-5); }
+  .setup { animation: rise-in var(--motion-slow) var(--ease-out); }
   .brand { color: var(--text-muted); font-weight: 600; }
   .progress { display: flex; flex-direction: column; gap: var(--space-2); }
   .steps { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; color: var(--text-muted); }
+  .steps li { transition: color var(--motion) var(--ease-out); }
   .steps li.done { color: var(--text); }
   .steps li[aria-current="step"] { color: var(--text); font-weight: 600; }
-  .step { padding: var(--space-5); }
+  .step { padding: var(--space-5); overflow-x: clip; }
+  /* Each step's content slides in from the side the user is heading to. */
+  .step-title { display: inline-block; }
+  .step-title, .step > :global(:not(h2)) { animation: step-in var(--motion-slow) var(--ease-out); }
+  @keyframes step-in { from { opacity: 0; transform: translateX(calc(var(--direction) * 16px)); } }
   h2:focus { outline: none; }
   h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-top: auto; }
 
   /* Radio cards shared by the steps. */
   .setup :global(.choices) { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
-  .setup :global(.choice) { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+  .setup :global(.choice) { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion) var(--ease-out), box-shadow var(--motion) var(--ease-out); }
   .setup :global(.choice:hover) { background: var(--surface-2); }
   .setup :global(.choice:has(input:checked)) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
   .setup :global(.choice input) { min-height: 0; margin: 3px 0 0; accent-color: var(--accent); }

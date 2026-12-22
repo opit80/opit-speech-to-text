@@ -7,6 +7,7 @@
   import { app, errorText, loadStyleDefaults, t } from "../../lib/state/app.svelte";
   import { onHistoryAdded, onHistoryUpdated } from "../../lib/bridge/events";
   import { formatClock, formatDateTime, formatSeconds } from "../../lib/utils/format";
+  import { leave, rise, shift } from "../../lib/utils/motion";
   import { expandToWords } from "./selection";
   import { HISTORY_PAGE, refreshHistory, refreshWindow, sameList } from "./history";
   import { canEditRow, canLearnFrom, editIssue, editorRows, type EditIssue } from "./learning";
@@ -391,7 +392,7 @@
       <ul>
         {#each rows as row (row.id)}
           {@const original = originalOf(row)}
-          <li class:failed={row.status === "failed"}>
+          <li class:failed={row.status === "failed"} in:rise out:leave={{ when: rows.length > 0 }} animate:shift>
             <div class="metadata muted">
               <time datetime={new Date(row.created_at_ms).toISOString()}>{formatDateTime(row.created_at_ms, app.lang)}</time>
               <span>{row.mode === "ask" ? t("ask.history_agent", { agent: row.agent ?? "" }) : row.profile_id}</span>
@@ -405,7 +406,7 @@
             {#if row.status === "failed"}
               <p class="failure"><span class="failed-badge">{t("history.failed")}</span> {t(`error.kind.${row.error_code ?? "rejected"}`)}</p>
             {:else if editingId === row.id}
-            <form class="stack" onsubmit={(event) => { event.preventDefault(); void saveEdit(); }}>
+            <form class="stack" in:rise onsubmit={(event) => { event.preventDefault(); void saveEdit(); }}>
               <Field label={t("history.transcript")} info={t("history.edit_hint")} error={editError}>
                 {#snippet children(id, describedBy)}
                   <textarea {id} bind:this={editInput} bind:value={editDraft} rows={editorRows(editDraft)} spellcheck="false"

@@ -5,6 +5,7 @@
   import { cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
   import type { CleanupConfig, CleanupPreset, CleanupTestResult } from "../../lib/bridge/types";
+  import { rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
@@ -161,7 +162,7 @@
     {#if !valid}<Banner tone="warning">{t("cleanup.invalid")}</Banner>{/if}
     {#if error}<Banner tone="error">{error}</Banner>{/if}
     {#if result && resultFor === signature && !keyInput}
-      <div class="stack result" role="status">
+      <div class="stack result" role="status" in:rise>
         <p><strong>{t("cleanup.before")}</strong></p><p class="selectable">{result.before}</p>
         <p><strong>{t("cleanup.after")}</strong></p><p class="selectable">{result.after}</p>
       </div>

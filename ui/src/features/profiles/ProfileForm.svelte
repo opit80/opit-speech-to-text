@@ -19,6 +19,7 @@
     LANGUAGES, PROVIDER_KEYS, fixedAudioFormat, profileProblems, storedAudioFormat, uniqueProfileId, type ProfileProblem,
   } from "./profiles";
   import type { Profile } from "../../lib/bridge/types";
+  import { rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
@@ -320,8 +321,8 @@
 
   <div class="row">
     <Button busy={testBusy} disabled={saveBusy} onclick={() => void testConnection()}>{t("profiles.test")}</Button>
-    {#if testOk}<p class="connected" role="status"><Icon name="check" />{t("profiles.connected")}</p>{/if}
-    {#if testError}<p class="failed" role="alert">{testError}</p>{/if}
+    {#if testOk}<p class="connected" role="status" in:rise><Icon name="check" />{t("profiles.connected")}</p>{/if}
+    {#if testError}<p class="failed" role="alert" in:rise>{testError}</p>{/if}
   </div>
 
   {#if saveError}<Banner tone="error">{saveError}</Banner>{/if}
@@ -341,6 +342,7 @@
 </Dialog>
 
 <style>
+  form { animation: rise-in var(--motion) var(--ease-out); }
   input, select { width: 100%; }
   summary { cursor: pointer; font-weight: 600; }
   .more-body { margin-top: var(--space-3); }

@@ -10,6 +10,7 @@
   import { api } from "../../lib/bridge/api";
   import { app, checkForUpdates, errorText, saveConfig, t } from "../../lib/state/app.svelte";
   import type { MessageKey } from "../../lib/i18n";
+  import { reveal } from "../../lib/utils/motion";
   import { toast } from "../../lib/state/toast.svelte";
   import type { AppConfig, HotkeyMode, MediaMode, OverlayPosition, PasteAfter, PasteMethod, Theme, TranslateLanguage } from "../../lib/bridge/types";
   import { duckPercentRange, parseNumberInput } from "../../lib/utils/number-input";
@@ -317,7 +318,7 @@
 </script>
 
 {#snippet fieldError(field: string)}
-  {#if errors[field]}<p class="error" role="alert">{errors[field]}</p>{/if}
+  {#if errors[field]}<p class="error" role="alert" transition:reveal>{errors[field]}</p>{/if}
 {/snippet}
 
 {#snippet numberInput(field: string, label: string, info: string | undefined, min: number, max: number, step: number, disabled: boolean, read: (c: AppConfig) => number, write: (c: AppConfig, n: number) => void)}

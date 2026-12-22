@@ -436,15 +436,16 @@
   .rules-sections { display: flex; flex-direction: column; gap: var(--space-4); }
   .hint { font-size: var(--text-sm); }
   textarea { width: 100%; }
-  progress { width: 100%; height: var(--space-2); border: 0; border-radius: var(--radius-sm); overflow: hidden; }
+  progress { width: 100%; }
   progress::-webkit-progress-bar { background: var(--surface-2); }
   progress::-webkit-progress-value { background: var(--success); }
   progress.warning::-webkit-progress-value { background: var(--warning); }
   progress.full::-webkit-progress-value { background: var(--danger); }
   .prompt-text { background: var(--surface-2); padding: var(--space-3); border-radius: var(--radius-sm); }
   .prompt-text, .result-text, li { white-space: pre-wrap; overflow-wrap: anywhere; }
+  [role="tabpanel"]:not([hidden]) { animation: rise-in var(--motion) var(--ease-out); }
   .tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--border); padding-bottom: var(--space-2); }
-  .tabs button { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: var(--space-2) var(--space-4); cursor: pointer; }
+  .tabs button { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: var(--space-2) var(--space-4); cursor: pointer; transition: background-color var(--motion) var(--ease-out), border-color var(--motion) var(--ease-out), color var(--motion) var(--ease-out); }
   .tabs button:hover { background: var(--surface-2); }
   .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   .tabs button:disabled { opacity: 0.6; cursor: default; }

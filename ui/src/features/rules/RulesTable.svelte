@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "../../lib/state/app.svelte";
   import type { Replacement, RulePack } from "../../lib/bridge/types";
+  import { leave, rise, shift } from "../../lib/utils/motion";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
   import InfoTip from "../../lib/components/InfoTip.svelte";
@@ -64,7 +65,7 @@
   <section class="stack" aria-label={t("rules.terms")}>
     <h3>{t("rules.terms")}</h3>
     {#each terms as row (row.id)}
-      <div class="edit-row">
+      <div class="edit-row" in:rise out:leave animate:shift>
         <Field label={t("rules.terms")}>
           {#snippet children(id)}<input {id} type="text" bind:value={row.text} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
         </Field>
@@ -77,7 +78,7 @@
   <section class="stack" aria-label={t("rules.corrections")}>
     <h3>{t("rules.corrections")}</h3>
     {#each corrections as row (row.id)}
-      <div class="edit-row">
+      <div class="edit-row" in:rise out:leave animate:shift>
         <Field label={t("rules.correct")}>
           {#snippet children(id)}<input {id} type="text" bind:value={row.canonical} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
         </Field>
@@ -93,7 +94,7 @@
   <section class="stack" aria-label={t("rules.replacements")}>
     <h3>{t("rules.replacements")}</h3>
     {#each replacements as row, index (row.id)}
-      <div class="replacement-row stack">
+      <div class="replacement-row stack" in:rise out:leave animate:shift>
         <div class="edit-row">
           <Field label={t("rules.from")}>
             {#snippet children(id)}<input {id} type="text" bind:value={row.from} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
@@ -119,7 +120,7 @@
   <section class="stack" aria-label={t("rules.hallucinations")}>
     <h3><InfoTip text={t("rules.hallucinations_hint")}>{t("rules.hallucinations")}</InfoTip></h3>
     {#each hallucinations as row (row.id)}
-      <div class="edit-row">
+      <div class="edit-row" in:rise out:leave animate:shift>
         <Field label={t("rules.hallucinations")}>
           {#snippet children(id)}<input {id} type="text" bind:value={row.text} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
         </Field>
