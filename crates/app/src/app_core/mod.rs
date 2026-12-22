@@ -120,6 +120,7 @@ impl AppCore {
             live_text: None,
             tone: Tone::Warning,
             text: text.into(),
+            detail: String::new(),
             level: None,
             recording: None,
             button: None,

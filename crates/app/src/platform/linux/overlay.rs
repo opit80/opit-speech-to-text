@@ -236,7 +236,7 @@ fn draw(area: &gtk::DrawingArea, cr: &cairo::Context, state: &Panel) {
     let fitted = view
         .live_text
         .as_ref()
-        .map_or_else(|| fit_status(&view.text, width, measure), |live| fit_live(live, width, measure));
+        .map_or_else(|| fit_status(&view.status_line(), width, measure), |live| fit_live(live, width, measure));
     // Draw each measured line on the same 22 px grid as the GDI panel.
     let _ = cr.save();
     cr.rectangle(f64::from(text_left), 10.0, f64::from(width), f64::from(ROW * 2));

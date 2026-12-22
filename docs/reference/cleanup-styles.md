@@ -163,8 +163,8 @@ for pause, Ask, cycle and direct style selection; autorepeat does not select twi
 style Ctrl release does not produce a lone-Ctrl dictation stop.
 
 The tray has a localized Style/Stil submenu with the active style checked. While recording,
-the selected name stays inline in the recording overlay, preserving its timing, level and
-pause state. Without a recording, switching displays the name for 1.5 seconds. Style choice
+the selected name stays in the recording overlay below the status, preserving its timing,
+level and pause state. Without a recording, switching displays the name for 1.5 seconds. Style choice
 does not change the separate Ask request-cleanup behavior, which uses clean. File import
 retains its subtitle formatting rules; raw skips its optional cleanup and model overrides
 are honored, while named prose prompts apply to live dictation and the cleanup test.

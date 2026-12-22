@@ -183,6 +183,7 @@ fn setup(app: &mut tauri::App, paths: Paths, start_hidden: bool) {
                 loading_settings.current().lang.transcribing()
             }
             .into(),
+            detail: String::new(),
             level: None,
             recording: None,
             button: None,

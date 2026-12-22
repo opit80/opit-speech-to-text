@@ -11,7 +11,8 @@ Observed by the owner on the release build from this tree:
 - Dictation is transcribed and pasted at the cursor through RemoteDesktop/libei.
 - Duck mode lowers Spotify while recording and restores its exact previous volume (78 %);
   no crash record is left behind.
-- The redesigned native overlay matches the Windows layout.
+- The native overlay was verified with the layout that Windows used at that time. Windows has since
+  moved to a compact, content-sized panel; Linux keeps the fixed-size one and shares its colours.
 - The ready-made shortcut picker and in-window Record capture work, and pressing an already
   registered shortcut during capture shows the desktop-shortcut note without starting dictation.
 

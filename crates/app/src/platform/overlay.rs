@@ -8,22 +8,29 @@ use opit_core::config::OverlayPosition;
 
 pub(crate) const SAMPLE_MS: u32 = 100;
 pub(crate) const WAVE_BARS: usize = 25; // 2.5 seconds at 10 samples per second.
+#[cfg_attr(windows, allow(dead_code))] // The Windows panel is opaque.
 pub(crate) const ALPHA: u8 = 235;
 
-/// Logical (96-dpi) layout constants.
+/// Logical (96-dpi) layout constants. Windows sizes its panel to the content, up to `WIDTH`.
 pub(crate) const WIDTH: i32 = 420;
 pub(crate) const HEIGHT: i32 = 88;
 pub(crate) const HEIGHT_WITH_BUTTON: i32 = 104;
 pub(crate) const MARGIN: i32 = 24;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const PAD: i32 = 16;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const CORNER: i32 = 16;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const DOT: i32 = 10;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const ROW: i32 = 22;
 
 pub(crate) type Rgb = (u8, u8, u8);
-pub(crate) const BG: Rgb = (30, 31, 36);
-pub(crate) const FG: Rgb = (236, 236, 240);
-pub(crate) const TRACK: Rgb = (62, 63, 72);
+// The same colours as the app window (ui/src/app.css).
+pub(crate) const BG: Rgb = (43, 43, 43);
+pub(crate) const FG: Rgb = (243, 243, 243);
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) const TRACK: Rgb = (110, 110, 110);
 
 /// Native backends supply light-mode preference and optional system high-contrast colours.
 #[derive(Clone, Copy)]
@@ -40,7 +47,7 @@ impl Palette {
             return Self { bg, fg, high_contrast: true, light: false };
         }
         Self {
-            bg: if light { (243, 243, 243) } else { BG },
+            bg: if light { (255, 255, 255) } else { BG },
             fg: if light { (27, 27, 27) } else { FG },
             high_contrast: false,
             light,
@@ -55,10 +62,9 @@ impl Palette {
             return tone_color(tone);
         }
         match tone {
-            Tone::Neutral => (0, 99, 177),
-            Tone::Busy => (102, 61, 170),
+            Tone::Neutral | Tone::Busy => (0, 99, 177),
             Tone::Success => (15, 123, 15),
-            Tone::Warning => (140, 80, 0),
+            Tone::Warning => (157, 93, 0),
             Tone::Error => (196, 43, 28),
         }
     }
@@ -66,11 +72,10 @@ impl Palette {
 
 pub(crate) fn tone_color(tone: Tone) -> Rgb {
     match tone {
-        Tone::Neutral => (138, 180, 248),
-        Tone::Busy => (178, 146, 255),
-        Tone::Success => (80, 200, 120),
-        Tone::Warning => (245, 182, 66),
-        Tone::Error => (242, 95, 92),
+        Tone::Neutral | Tone::Busy => (76, 194, 255),
+        Tone::Success => (108, 203, 95),
+        Tone::Warning => (252, 225, 0),
+        Tone::Error => (255, 153, 164),
     }
 }
 
@@ -119,12 +124,30 @@ pub(crate) fn format_elapsed(elapsed: Duration) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn bar_height(level: f32, max: i32) -> i32 {
     if max <= 0 {
         return 0;
     }
     let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
     ((max as f32 * level).round() as i32).clamp(1, max)
+}
+
+/// Fits one line using actual font metrics; a longer value ends in "…".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn fit_line(value: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
+    if measure(value) <= width {
+        return value.to_owned();
+    }
+    let mut head = value;
+    while let Some((index, _)) = head.char_indices().next_back() {
+        head = &head[..index];
+        let candidate = format!("{}…", head.trim_end());
+        if measure(&candidate) <= width {
+            return candidate;
+        }
+    }
+    String::new()
 }
 
 /// Fits at most two lines using actual font metrics, never cutting a word or UTF-16 unit.
@@ -204,7 +227,18 @@ pub fn overlay_height(has_button: bool, dpi: u32) -> i32 {
 /// `WIDTH` logical px wide, `height_px` tall, `MARGIN` logical px from the chosen edge, and
 /// is shrunk/clamped so it never leaves the work area.
 pub fn overlay_rect(work: RectI, position: OverlayPosition, dpi: u32, height_px: i32) -> RectI {
-    let w = scale(WIDTH, dpi).min(work.width()).max(0);
+    overlay_rect_sized(work, position, dpi, scale(WIDTH, dpi), height_px)
+}
+
+/// `overlay_rect` for a panel of any width (physical px).
+pub(crate) fn overlay_rect_sized(
+    work: RectI,
+    position: OverlayPosition,
+    dpi: u32,
+    width_px: i32,
+    height_px: i32,
+) -> RectI {
+    let w = width_px.min(work.width()).max(0);
     let h = height_px.min(work.height()).max(0);
     let margin = scale(MARGIN, dpi);
     let center_x = work.left + (work.width() - w) / 2;
@@ -258,20 +292,20 @@ mod tests {
     }
 
     #[test]
-    fn palettes_preserve_windows_colours_and_high_contrast_overrides_every_tone() {
+    fn palettes_match_the_app_and_high_contrast_overrides_every_tone() {
         let dark = Palette::select(false, None);
         let light = Palette::select(true, None);
         let contrast = Palette::select(true, Some(((1, 2, 3), (253, 254, 255))));
         assert_eq!((dark.bg, dark.fg), (BG, FG));
-        assert_eq!((light.bg, light.fg), ((243, 243, 243), (27, 27, 27)));
+        assert_eq!((light.bg, light.fg), ((255, 255, 255), (27, 27, 27)));
         assert!(contrast.high_contrast);
         assert_eq!(contrast.bg, (1, 2, 3));
         for (tone, expected_dark, expected_light) in [
-            (Tone::Neutral, (138, 180, 248), (0, 99, 177)),
-            (Tone::Busy, (178, 146, 255), (102, 61, 170)),
-            (Tone::Success, (80, 200, 120), (15, 123, 15)),
-            (Tone::Warning, (245, 182, 66), (140, 80, 0)),
-            (Tone::Error, (242, 95, 92), (196, 43, 28)),
+            (Tone::Neutral, (76, 194, 255), (0, 99, 177)),
+            (Tone::Busy, (76, 194, 255), (0, 99, 177)),
+            (Tone::Success, (108, 203, 95), (15, 123, 15)),
+            (Tone::Warning, (252, 225, 0), (157, 93, 0)),
+            (Tone::Error, (255, 153, 164), (196, 43, 28)),
         ] {
             assert_eq!(dark.accent(tone), expected_dark);
             assert_eq!(light.accent(tone), expected_light);
@@ -344,6 +378,15 @@ mod tests {
         assert!(token.ends_with('ğ'));
         assert!(token.chars().count() <= 10);
         assert_eq!(fit_live("ğüş", 20, measure), "ğüş");
+    }
+
+    #[test]
+    fn one_line_is_kept_or_shortened_at_a_character() {
+        let measure = |s: &str| s.chars().count() as i32;
+        assert_eq!(fit_line("Dinliyor", 8, measure), "Dinliyor");
+        assert_eq!(fit_line("Çok uzun bir stil adı", 9, measure), "Çok uzun…");
+        assert_eq!(fit_line("ğğğ", 1, measure), "…");
+        assert_eq!(fit_line("ğğğ", 0, measure), "");
     }
 
     #[test]

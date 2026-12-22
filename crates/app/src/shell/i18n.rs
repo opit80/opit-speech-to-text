@@ -161,11 +161,11 @@ impl Lang {
     }
 
     pub fn listening(self) -> &'static str {
-        self.pick("Listening", "Dinleniyor")
+        self.pick("Listening", "Dinliyor")
     }
 
     pub fn listening_default_mic(self) -> &'static str {
-        self.pick("Listening (default microphone)", "Dinleniyor (varsayılan mikrofon)")
+        self.pick("Listening (default microphone)", "Dinliyor (varsayılan mikrofon)")
     }
 
     pub fn cleaning(self) -> &'static str {

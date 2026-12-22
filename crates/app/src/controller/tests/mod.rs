@@ -95,7 +95,7 @@ async fn app_rule_overrides_are_private_start_snapshots_with_the_selected_profil
     h.send(Msg::Toggle);
     h.expect(&[Recording]).await;
     assert_eq!(*h.foreground.calls.lock().unwrap(), [true]);
-    assert!(h.overlay.last().text.contains("Raw"));
+    assert!(h.overlay.last().status_line().contains("Raw"));
     assert_eq!(h.settings.current().config, config, "global profile/style/paste must stay unchanged");
     config.app_rules.rules.clear();
     config.cleanup.active_style_id = "casual".into();
@@ -237,7 +237,7 @@ async fn style_hotkeys_persist_in_order_and_switch_the_recording_before_stop() {
     h.hotkey(HotkeyEvent::StyleCycle);
     h.handle.control(ControlAction::Start).await.unwrap();
     h.expect(&[Recording]).await;
-    assert!(h.overlay.last().text.contains("Formal"));
+    assert!(h.overlay.last().status_line().contains("Formal"));
     h.hotkey(HotkeyEvent::Style("prompt".into()));
     h.hotkey(HotkeyEvent::StyleCycle);
     // The recording uses the latest choice without waiting for persistence.
@@ -383,7 +383,7 @@ async fn pending_style_is_used_at_next_start_and_old_completion_keeps_its_snapsh
     h.hotkey(HotkeyEvent::StyleCycle);
     h.handle.control(ControlAction::Start).await.unwrap();
     h.expect(&[Recording]).await;
-    assert!(h.overlay.last().text.contains("Casual"));
+    assert!(h.overlay.last().status_line().contains("Casual"));
     // A newer explicit selection must not be replaced by an older save completion.
     let style = h.settings.current().config.cleanup.style("prompt").unwrap().clone();
     h.send(Msg::StyleChanged(style));
@@ -410,10 +410,10 @@ async fn failed_latest_style_save_restores_last_confirmed_style_for_the_same_rec
     tokio::time::timeout(Duration::from_secs(2), blocked.0.entered.acquire()).await.unwrap().unwrap().forget();
     h.hotkey(HotkeyEvent::Style("prompt".into()));
     h.handle.control(ControlAction::Pause).await.unwrap();
-    assert!(h.overlay.last().text.contains("AI prompt"));
+    assert!(h.overlay.last().status_line().contains("AI prompt"));
     drop(blocked);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while !h.overlay.last().text.contains("Formal") {
+        while !h.overlay.last().status_line().contains("Formal") {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     })
@@ -439,7 +439,7 @@ async fn cycle_advances_from_the_recording_style_snapshot() {
     h.handle.control(ControlAction::Pause).await.unwrap();
     h.wait_for_style_saves(1).await;
     assert_eq!(h.settings.current().config.cleanup.active_style_id, "casual");
-    assert!(h.overlay.last().text.contains("Casual"));
+    assert!(h.overlay.last().status_line().contains("Casual"));
     h.send(Msg::Shutdown);
 }
 
@@ -526,7 +526,7 @@ async fn explicit_style_notification_updates_recording_but_keeps_queued_snapshot
     let style = h.settings.current().config.cleanup.style("casual").unwrap().clone();
     h.send(Msg::StyleChanged(style));
     h.handle.control(ControlAction::Pause).await.unwrap();
-    assert!(h.overlay.last().text.contains("Casual"));
+    assert!(h.overlay.last().status_line().contains("Casual"));
     assert!(h.overlay.last().recording.is_some());
     h.send(Msg::Stop);
     h.providers.gate.add_permits(10);
@@ -3031,7 +3031,7 @@ async fn voice_modes_keep_per_app_profile_fallback_and_paste_but_ignore_style() 
         h.script("groq", vec![Ok("write output please")]);
         h.hotkey(event.clone());
         h.expect(&[Transcribing, Recording]).await;
-        assert!(!h.overlay.last().text.contains("Raw"));
+        assert!(!h.overlay.last().status_line().contains("Raw"));
         // A style shortcut changes the global preference, without changing this mode.
         h.hotkey(HotkeyEvent::Style("formal".into()));
         h.hotkey(event);

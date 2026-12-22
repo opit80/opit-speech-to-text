@@ -266,6 +266,8 @@ pub struct OverlayView {
     pub live_text: Option<String>,
     pub tone: Tone,
     pub text: String,
+    /// Secondary information, such as the active style; may be empty.
+    pub detail: String,
     /// Some(level 0..1) supplies the latest microphone level for the waveform.
     pub level: Option<f32>,
     pub recording: Option<RecordingTiming>,
@@ -273,6 +275,13 @@ pub struct OverlayView {
     pub button: Option<OverlayButton>,
     /// Auto-hide after this long; None = stays until the next show/hide.
     pub hide_after: Option<Duration>,
+}
+
+impl OverlayView {
+    /// Text and detail as one line, for backends without a separate place for the detail.
+    pub fn status_line(&self) -> String {
+        if self.detail.is_empty() { self.text.clone() } else { format!("{} · {}", self.text, self.detail) }
+    }
 }
 
 pub type OverlaySink = Arc<dyn Fn(OverlayAction) + Send + Sync>;

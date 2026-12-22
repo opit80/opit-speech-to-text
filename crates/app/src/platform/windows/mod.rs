@@ -8,6 +8,7 @@ pub(crate) mod hardware;
 pub mod hotkey;
 pub mod media;
 pub mod overlay;
+mod overlay_draw;
 pub mod paster;
 pub(crate) mod process;
 pub mod secrets;

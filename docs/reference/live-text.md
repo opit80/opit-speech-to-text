@@ -141,7 +141,7 @@ final text, selection, provider error bodies and keys never enter diagnostics.
   `crates/app/src/controller/tests/live_tests.rs`.
 - Platform integration: `crates/app/src/platform/mod.rs`,
   `crates/app/src/platform/fake.rs`, `crates/app/src/platform/microphone.rs`,
-  `crates/app/src/platform/windows/overlay.rs`.
+  `crates/app/src/platform/windows/overlay.rs`, `crates/app/src/platform/windows/overlay_draw.rs`.
 - Overlay constructor updates: `crates/app/src/app_core/mod.rs`, `crates/app/src/shell/mod.rs`.
 - Contract and acceptance notes: `docs/reference/live-text.md`.
 
