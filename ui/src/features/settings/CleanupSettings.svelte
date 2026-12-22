@@ -1,14 +1,21 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
-  import { app, errorText, saveConfig, t } from "../../lib/state/app.svelte";
+  import { app, errorText, loadStyleDefaults, saveConfig, setActiveStyle, t } from "../../lib/state/app.svelte";
   import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
   import type { CleanupConfig, CleanupPreset, CleanupTestResult } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
-  import Select from "../../lib/components/Select.svelte";
+  import ChoiceTiles, { type ChoiceTile } from "../../lib/components/ChoiceTiles.svelte";
+  import Dialog from "../../lib/components/Dialog.svelte";
+  import Icon from "../../lib/components/Icon.svelte";
+  import ApiKeyField from "../profiles/ApiKeyField.svelte";
+  import { styleDisplayName } from "../dictation/styles";
+  import { cleanupConnectionReady } from "../dictation/voice-modes";
+  import { routeHash } from "../../lib/navigation/route";
+  import ServiceCard from "./ServiceCard.svelte";
   import Switch from "../../lib/components/Switch.svelte";
 
   let { onkeysaved }: {
@@ -22,27 +29,111 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let keyInput = $state("");
-  let storedKey = $state(false);
+  // Which key names have a stored key; missing until checked.
+  let keys = $state<Record<string, boolean>>({});
+  // Bumped after a key is stored or removed, so the key field shows the stored state again.
+  let keyVersion = $state(0);
+  let needsSetup = $state(false);
+  let skipped = $state(false);
+  let toggleBusy = $state(false);
+  let revision = $state(0);
+  let styleBusy = $state(false);
+  let removeOpen = $state(false);
+  let removeBusy = $state(false);
+  let removeError = $state<string | null>(null);
+  let root = $state<HTMLElement>();
   let result = $state<CleanupTestResult | null>(null);
   let resultFor = $state("");
   let disposed = false;
-  let keyRequest = 0;
   const valid = $derived(!!draft && cleanupValid(draft));
   const insecureEndpoint = $derived(chatEndpointIssue(draft.base_url) === "insecure");
   const selected = $derived(draft ? cleanupPreset(draft, presets) : "baseten");
-  const options = $derived(presets.map((p) => ({ value: p.id, label: p.id === "baseten" ? t("cleanup.baseten") : p.id === "local" ? t("cleanup.local") : p.id === "custom" ? t("cleanup.custom") : p.name })));
+  const live = $derived(app.config!.cleanup);
+  const savedPreset = $derived(cleanupPreset(live, presets));
+  const storedKey = $derived(!!draft.api_key_ref && keys[draft.api_key_ref] === true);
+  const liveReady = $derived(cleanupConnectionReady(live, !!live.api_key_ref && keys[live.api_key_ref] === true));
+  const changed = $derived(!sameCleanupConnection(draft, live));
+  const dirty = $derived(changed || !!keyInput.trim());
+  const usable = $derived(draft.api_key_ref === null || storedKey || !!keyInput.trim());
+  // A new object after a refused or failed change makes the switch show the live value again.
+  const view = $derived.by(() => { void revision; return { enabled: live.enabled }; });
+  const activeStyle = $derived(live.styles.find((s) => s.id === live.active_style_id));
+  const styleTiles = $derived(live.styles.map((style) => ({ value: style.id, label: styleDisplayName(style, app.styleDefaults, app.lang) })));
+  const tiles = $derived(presets.map((preset): ChoiceTile => {
+    const label = preset.id === "local" ? t("services.local_server") : preset.id === "custom" ? t("services.custom") : preset.name;
+    // The saved connection may use its own key name.
+    const ref = preset.id === savedPreset ? live.api_key_ref : preset.config.api_key_ref;
+    if (preset.id === savedPreset && liveReady) {
+      return { value: preset.id, label, tone: live.enabled ? "success" : undefined, note: t(live.enabled ? "services.in_use" : "services.ready") };
+    }
+    if (preset.id === savedPreset && live.enabled && ref && keys[ref] === false) return { value: preset.id, label, tone: "warning", note: t("services.key_needed") };
+    if (ref && keys[ref]) return { value: preset.id, label, note: t("services.ready") };
+    return { value: preset.id, label, note: t(preset.id === "baseten" ? "services.recommended" : preset.id === "local" ? "services.on_device" : preset.id === "custom" ? "profiles.provider.openai" : "services.key_needed") };
+  }));
   const showConnection = $derived(cleanupShowsConnection(draft, presets));
   const keyUrl = $derived(presets.find((p) => p.id === selected)?.key_url ?? "");
   // The test uses the active style, so switching it hides an earlier result too.
   const signature = $derived(JSON.stringify([draft, app.config?.cleanup.active_style_id]));
 
+  // The key state of every service, for the tiles and the key field.
   $effect(() => {
-    const ref = draft?.api_key_ref;
-    const request = ++keyRequest;
-    storedKey = false;
-    if (ref) api.hasApiKey(ref).then((has) => { if (!disposed && request === keyRequest) storedKey = has; })
-      .catch((e: unknown) => { if (!disposed && request === keyRequest) error = errorText(e); });
+    void keyVersion;
+    const refs = [...new Set([live.api_key_ref, draft.api_key_ref, ...presets.map((p) => p.config.api_key_ref)].flatMap((ref) => ref ? [ref] : []))];
+    let stale = false;
+    Promise.all(refs.map(async (ref) => [ref, await api.hasApiKey(ref)] as const))
+      .then((entries) => { if (!stale && !disposed) keys = Object.fromEntries(entries); })
+      .catch((e: unknown) => { if (!stale && !disposed) error = errorText(e); });
+    return () => { stale = true; };
   });
+
+  // Built-in style names arrive asynchronously; until then the stored names are shown.
+  $effect(() => { loadStyleDefaults().catch(() => {}); });
+
+  async function setEnabled(on: boolean) {
+    if (toggleBusy) return;
+    needsSetup = on && !liveReady;
+    if (needsSetup) {
+      await tick();
+      revision++;
+      root?.querySelector<HTMLElement>('input[type="password"], input[type="url"]')?.focus();
+      return;
+    }
+    toggleBusy = true;
+    error = null;
+    try {
+      await saveConfig((c) => { c.cleanup.enabled = on; });
+    } catch (e) {
+      if (!disposed) { error = errorText(e); revision++; }
+    } finally {
+      if (!disposed) toggleBusy = false;
+    }
+  }
+
+  async function pickStyle(id: string) {
+    if (styleBusy) return;
+    styleBusy = true;
+    error = null;
+    try { await setActiveStyle(id); }
+    catch (e) { if (!disposed) error = errorText(e); }
+    finally { if (!disposed) styleBusy = false; }
+  }
+
+  async function removeKey() {
+    const ref = draft.api_key_ref;
+    if (!ref || removeBusy) return;
+    removeBusy = true;
+    removeError = null;
+    try {
+      await api.deleteApiKey(ref, { kind: "cleanup" });
+      if (disposed) return;
+      keys[ref] = false;
+      keyVersion++;
+      result = null;
+      removeOpen = false;
+      onkeysaved?.();
+    } catch (e) { if (!disposed) removeError = errorText(e); }
+    finally { if (!disposed) removeBusy = false; }
+  }
 
   onMount(() => {
     void load();
@@ -60,17 +151,21 @@
   function choose(id: string) {
     const preset = presets.find((p) => p.id === id);
     if (!preset || !draft) return;
-    draft = withCleanupPreset(draft, preset.config);
+    // Going back to the service in use restores its saved connection.
+    draft = id === savedPreset ? structuredClone($state.snapshot(live)) : withCleanupPreset(draft, preset.config);
     keyInput = "";
     error = null;
     result = null;
+    skipped = false;
   }
 
   async function storeKey(config: CleanupConfig) {
     if (config.api_key_ref && keyInput.trim()) {
       await api.setApiKey(config.api_key_ref, keyInput, { kind: "cleanup" });
       keyInput = "";
-      storedKey = true;
+      keys[config.api_key_ref] = true;
+      keyVersion++;
+      needsSetup = false;
       onkeysaved?.();
       return true;
     }
@@ -85,15 +180,18 @@
     busy = true;
     error = null;
     result = null;
-    const config = $state.snapshot(draft);
+    skipped = false;
     const wasEnabled = app.config.cleanup.enabled;
+    // The switch saves by itself, so the form always keeps the live value.
+    const config = { ...$state.snapshot(draft), enabled: wasEnabled };
+    const switching = changed;
     try {
       const keySaved = await storeKey(config);
       if (disposed) return;
       // The Test action also stores a newly entered key. Persist its connection so any
       // successful auto-enable applies to the connection that was actually tested.
       const persist = saveSettings || keySaved;
-      const credentialSaved = persist && cleanupSaveNeedsTest(config, keySaved, wasEnabled);
+      const credentialSaved = persist && (cleanupSaveNeedsTest(config, keySaved, wasEnabled) || switching);
       if (persist) {
         const saved = await saveConfig((c) => { c.cleanup = withLiveStyles(config, c.cleanup); });
         if (!disposed) draft = structuredClone(saved.cleanup);
@@ -102,6 +200,7 @@
       if (!saveSettings || credentialSaved) {
         const tested = withLiveStyles(config, $state.snapshot(app.config.cleanup));
         const outcome = tested.active_style_id === "raw" ? "skipped" : "passed";
+        if (!disposed) skipped = outcome === "skipped";
         // Raw mode returns a local no-op result; it provides no connection proof.
         const answer = outcome === "skipped" && saveSettings ? null : await api.testCleanup(tested);
         if (cleanupEnabledAfterTest(false, credentialSaved, outcome)) {
@@ -123,62 +222,105 @@
   }
 </script>
 
-{#if !loaded}
-  <p class="muted" role="status">{t("common.loading")}</p>
-  {#if error}<Banner tone="error">{error}<Button onclick={() => void load()}>{t("common.reload")}</Button></Banner>{/if}
-{/if}
-{#if draft && loaded}
-  <form class="stack" onsubmit={(e) => { e.preventDefault(); void save(); }}>
+<div bind:this={root}>
+<ServiceCard icon="wand" title={t("cleanup.title")} description={t("services.ai_body")}>
+  {#snippet aside()}
+    <Switch label={t("services.enabled")} ariaLabel={`${t("services.enabled")}: ${t("cleanup.title")}`} info={t("cleanup.privacy")}
+      checked={view.enabled} disabled={!loaded || toggleBusy || busy} onchange={(on) => void setEnabled(on)} />
+  {/snippet}
+  {#if !loaded}
+    <p class="muted" role="status">{t("common.loading")}</p>
+    {#if error}<Banner tone="error">{error}{#snippet action()}<Button onclick={() => void load()}>{t("common.reload")}</Button>{/snippet}</Banner>{/if}
+  {:else}
+  <form class="stack" aria-busy={busy} onsubmit={(e) => { e.preventDefault(); if (dirty) void save(); }}>
+    {#if needsSetup}<Banner tone="info">{t("services.need_key_first")}</Banner>{/if}
+    <ChoiceTiles dense legend={t("cleanup.preset")} options={tiles} value={selected} disabled={busy} onchange={choose} />
     <fieldset class="stack" disabled={busy}>
-      <Switch label={t("cleanup.enable")} info={t("cleanup.privacy")} bind:checked={draft.enabled} />
-      <Select label={t("cleanup.preset")} value={selected} {options} onchange={choose} />
-      {#if keyUrl}<p class="muted selectable">{t("cleanup.key_page", { url: keyUrl })}</p>{/if}
       {#if showConnection}
-        <Field label={t("profiles.base_url")}>
-          {#snippet children(id)}<input {id} type="url" bind:value={draft.base_url} autocomplete="off" spellcheck="false" required />{/snippet}
-        </Field>
-        <Field label={t("profiles.model")}>
-          {#snippet children(id)}<input {id} bind:value={draft.model} autocomplete="off" spellcheck="false" required />{/snippet}
-        </Field>
+        <div class="pair">
+          <Field label={t("profiles.base_url")}>
+            {#snippet children(id)}<input {id} type="url" class="mono" bind:value={draft.base_url} autocomplete="off" spellcheck="false" required />{/snippet}
+          </Field>
+          <Field label={t("profiles.model")}>
+            {#snippet children(id)}<input {id} class="mono" bind:value={draft.model} autocomplete="off" spellcheck="false" required />{/snippet}
+          </Field>
+        </div>
         <Switch label={t("profiles.needs_key")} checked={draft.api_key_ref !== null}
           onchange={(on) => { draft.api_key_ref = on ? presets.find((p) => p.id === selected)?.config.api_key_ref ?? "cleanup-custom" : null; keyInput = ""; }} />
       {/if}
       {#if draft.api_key_ref !== null}
-        <Field label={t("profiles.key")}>
-          {#snippet children(id)}<input {id} type="password" autocomplete="off" spellcheck="false" bind:value={keyInput}
-            placeholder={storedKey ? t("profiles.key_stored") : t("profiles.key_paste")} />{/snippet}
-        </Field>
+        {#key `${draft.api_key_ref}:${keyVersion}`}
+          <ApiKeyField bind:value={keyInput} stored={storedKey} url={keyUrl} onremove={() => { removeError = null; removeOpen = true; }} />
+        {/key}
       {/if}
       {#if showConnection || draft.reasoning_effort}
-        <Field label={t("cleanup.timeout")}>
-          {#snippet children(id)}<input {id} type="number" min="1" max="120" step="1" bind:value={draft.timeout_seconds} required />{/snippet}
-        </Field>
-        <Field label={t("cleanup.reasoning")} info={t("cleanup.reasoning_hint")}>
-          {#snippet children(id, describedBy)}<input {id} value={draft.reasoning_effort ?? ""} aria-describedby={describedBy}
-            onchange={(e) => { if (draft) draft.reasoning_effort = e.currentTarget.value.trim() || null; }} />{/snippet}
-        </Field>
+        <details>
+          <summary>{t("settings.advanced")}</summary>
+          <div class="pair more-body">
+            <Field label={t("cleanup.timeout")}>
+              {#snippet children(id)}<input {id} type="number" min="1" max="120" step="1" bind:value={draft.timeout_seconds} required />{/snippet}
+            </Field>
+            <Field label={t("cleanup.reasoning")} info={t("cleanup.reasoning_hint")}>
+              {#snippet children(id, describedBy)}<input {id} value={draft.reasoning_effort ?? ""} aria-describedby={describedBy}
+                onchange={(e) => { draft.reasoning_effort = e.currentTarget.value.trim() || null; }} />{/snippet}
+            </Field>
+          </div>
+        </details>
       {/if}
     </fieldset>
-    {#if !valid}<Banner tone="warning">{t(insecureEndpoint ? "error.kind.insecure_endpoint" : "cleanup.invalid")}</Banner>{/if}
+    <div class="style">
+      <div class="style-head">
+        <h3>{t("services.style")}</h3>
+        <a href={routeHash("settings", "styles")} data-section="styles">{t("services.edit_styles")}</a>
+      </div>
+      <ChoiceTiles compact legend={t("services.style")} options={styleTiles} value={live.active_style_id} onchange={(id) => void pickStyle(id)} />
+      {#if live.active_style_id === "raw"}<p class="muted note">{t("services.raw_note")}</p>{/if}
+    </div>
+    {#if !valid && dirty}<Banner tone="warning">{t(insecureEndpoint ? "error.kind.insecure_endpoint" : "cleanup.invalid")}</Banner>{/if}
     {#if error}<Banner tone="error">{error}</Banner>{/if}
-    {#if result && resultFor === signature && !keyInput}
-      <div class="stack result" role="status">
-        <p>{t("cleanup.tested_style", { style: result.style })}</p>
-        <p><strong>{t("cleanup.before")}</strong></p><p class="selectable">{result.before}</p>
-        <p><strong>{t("cleanup.after")}</strong></p><p class="selectable">{result.after}</p>
+    {#if result && !skipped && resultFor === signature && !keyInput}
+      <div class="result" role="status">
+        <p class="connected"><Icon name="check" />{t("cleanup.tested_style", { style: result.style })}</p>
+        <dl>
+          <div><dt>{t("cleanup.before")}</dt><dd class="muted">{result.before}</dd></div>
+          <div><dt>{t("cleanup.after")}</dt><dd>{result.after}</dd></div>
+        </dl>
       </div>
     {/if}
-    <p class="muted">{t("cleanup.save_test_hint")}</p>
-    <div class="row">
-      <Button busy={busy} disabled={!valid} onclick={() => void test()}>{t("cleanup.test")}</Button>
-      <Button type="submit" variant="primary" disabled={!valid || busy}>{t("common.save")}</Button>
+    <div class="actions">
+      <p class="muted" role="status">{busy ? t("services.testing") : ""}</p>
+      <Button disabled={!valid || !usable || busy || activeStyle?.id === "raw"} onclick={() => void test()}>{t("cleanup.test")}</Button>
+      {#if dirty}<Button type="submit" variant="primary" {busy} disabled={!valid || !usable}>{t(changed || !live.enabled ? "services.save_use" : "common.save")}</Button>{/if}
     </div>
   </form>
-{/if}
+  {/if}
+</ServiceCard>
+</div>
+
+<Dialog bind:open={removeOpen} title={t("profiles.remove_key_title")}>
+  {#if removeError}<Banner tone="error">{removeError}</Banner>{/if}
+  {#snippet actions()}
+    <Button disabled={removeBusy} onclick={() => removeOpen = false}>{t("common.cancel")}</Button>
+    <Button variant="danger" busy={removeBusy} onclick={() => void removeKey()}>{t("common.remove")}</Button>
+  {/snippet}
+</Dialog>
 
 <style>
+  form { gap: var(--space-4); }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   input { width: 100%; }
-  .result { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3); background: var(--surface-2); }
-  .selectable { user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
+  h3 { font-size: var(--text-md); font-weight: 600; }
+  summary { min-height: 24px; cursor: pointer; font-weight: 600; }
+  .more-body { margin-top: var(--space-3); }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); align-items: start; }
+  .style { display: flex; flex-direction: column; gap: var(--space-2); }
+  .style-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+  .note { font-size: var(--text-sm); }
+  .result { padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--border); }
+  .connected { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--success); }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-4); margin: var(--space-2) 0 0; }
+  dt { color: var(--text-muted); font-size: var(--text-sm); }
+  dd { margin: 0; user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+  .actions p { flex: 1 1 0; }
 </style>

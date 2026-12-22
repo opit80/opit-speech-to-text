@@ -8,16 +8,16 @@ numbers and facts: a model can still make mistakes.
 
 ## Set up
 
-Open **Settings → AI**, choose a service, enter its API key and choose **Save**
-(or **Test cleanup**). Saving a newly entered key runs a connection test in the same step; if the
-test succeeds, cleanup is turned on for you. A key-free connection (for example a local server
-with **Needs API key** off) is tested and turned on the same way when you save it. A failed test
-leaves the **Enable AI cleanup** switch as it was, and the Raw style skips the test, so it never
-turns cleanup on. Saving or testing again with an already stored key does not turn cleanup back
-on after you switched it off. To turn cleanup off, switch **Enable AI cleanup** off and choose
-**Save**; that save skips the automatic test, including for a key-free connection.
+Open **Settings → Services and API keys**. The second card is AI cleanup: choose a service, paste
+its API key and choose **Save and use**. The key is tested in the same step; if the test succeeds,
+cleanup is turned on for you. Changing to another service, or to a key-free connection (for example
+a local server with **Needs an API key** off), is tested and turned on the same way. A failed test
+leaves the **Use** switch as it was, and the Raw style skips the test, so it never turns cleanup on.
+The **Use** switch in the card's header turns cleanup on or off immediately; it stays off until the
+saved service has a working connection and key. Testing again with an already stored key does not
+turn cleanup back on after you switched it off. The trash button removes the stored key.
 The first-run wizard has no cleanup step and preserves existing cleanup settings.
-Each transcription profile also has **Apply AI cleanup** under **More**, on by default; the global
+Each transcription service also has **Apply AI cleanup** under **Advanced**, on by default; the global
 setting must be enabled as well.
 
 Baseten is the recommended fast preset:
@@ -49,7 +49,7 @@ without entering the transcription retry ladder.
 shows before/after text. Entered keys are stored before testing or saving, then
 cleared from the input. When **Test cleanup** stores a newly entered key, it also saves the
 connection it tested and, if the test passes, turns cleanup on. A test without a new key changes
-nothing: use **Save** to apply other form edits.
+nothing: use **Save and use** to apply other form edits.
 
 ## What is sent and retained
 
@@ -68,8 +68,9 @@ Turkish speech uses Turkish editing instructions. Other languages use English
 instructions that explicitly preserve the original language. Provider-detected
 language wins, followed by the successful transcription profile's language and
 then the interface language. A plain-text custom system prompt replaces the
-built-in instructions; the glossary is appended either way. Settings lists cleanup styles
-with add and edit actions. Choose the active style on the Dictate page or from the tray. Each style editor puts its name and prompt first, with
+built-in instructions; the glossary is appended either way. Choose the active style in
+the AI cleanup card, on the Dictate page or from the tray; **Edit styles** opens the list with add
+and edit actions. Each style editor puts its name and prompt first, with
 model, cycling and shortcut options under **More**. Built-in styles provide
 **Restore default prompt**. Overrides can change model behavior, so retain the meaning, language and instruction-isolation
 requirements if writing your own prompt.

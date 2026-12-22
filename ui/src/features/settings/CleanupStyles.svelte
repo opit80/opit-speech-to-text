@@ -139,8 +139,8 @@
   const fallbackName = $derived(nameOf(styles.find((s) => s.id === "clean") ?? { id: "clean", name: "Clean" }));
 </script>
 
-<section class="stack" aria-labelledby={`${uid}-title`}>
-  <h3 id={`${uid}-title`}><InfoTip text={t("styles.hint")}>{t("styles.title")}</InfoTip></h3>
+<div class="stack" role="group" aria-labelledby={`${uid}-title`}>
+  <h2 id={`${uid}-title`}><InfoTip text={t("styles.hint")}>{t("styles.title")}</InfoTip></h2>
   {#if defaultsError}
     <Banner tone="error">{defaultsError}
       {#snippet action()}<Button onclick={() => void loadDefaults()}>{t("common.reload")}</Button>{/snippet}
@@ -175,7 +175,7 @@
     {/each}
   {/if}
   <div class="row"><Button id={`${uid}-add`} onclick={add}>{t("styles.add")}</Button></div>
-</section>
+</div>
 
 <!-- Escape while saving would hide the outcome (and a save error): keep the dialog open until it ends. -->
 <Dialog bind:open={editOpen} title={editTitle} onclose={() => { if (saving) editOpen = true; else draft = null; }}>
@@ -241,8 +241,6 @@
 </Dialog>
 
 <style>
-  section { border-top: 1px solid var(--border); padding-top: var(--space-4); }
-  h3 { font-size: var(--text-md); font-weight: 600; }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; flex-wrap: wrap; }

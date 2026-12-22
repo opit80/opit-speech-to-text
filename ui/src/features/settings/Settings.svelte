@@ -3,14 +3,13 @@
   import ShortcutRow from "./ShortcutRow.svelte";
   import { formatCombo } from "../dictation/hotkey";
   import { styleDisplayName } from "../dictation/styles";
-  import Profiles from "../profiles/Profiles.svelte";
+  import Services from "./Services.svelte";
   import Usage from "../usage/Usage.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
   import { routeHash, SECTION_PARENTS, type SettingsSection } from "../../lib/navigation/route";
   import AppRules from "./AppRules.svelte";
   import { PASTE_AFTER_KEYS, PASTE_METHOD_KEYS } from "./app-rules";
   import AskSettings from "./AskSettings.svelte";
-  import CleanupSettings from "./CleanupSettings.svelte";
   import CleanupStyles from "./CleanupStyles.svelte";
   import { tick, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
@@ -37,7 +36,7 @@
   let { section }: { section: SettingsSection | null } = $props();
 
   const titles: Record<SettingsSection, MessageKey> = {
-    shortcuts: "settings.shortcuts", recording: "settings.recording", service: "profiles.title", ai: "settings.ai",
+    shortcuts: "settings.shortcuts", recording: "settings.recording", service: "services.title", styles: "services.styles_page",
     ask: "ask.title", insertion: "settings.insertion", apps: "app_rules.title", history: "settings.history",
     usage: "usage.title", general: "settings.general",
   };
@@ -292,9 +291,8 @@
       shortcuts: app.hotkey.error ? t("settings.summary.shortcut_error")
         : config.hotkey.enabled ? formatCombo(config.hotkey.keys, app.lang, app.capabilities?.platform) : t("home.shortcut_off"),
       recording: label(micOptions, view.microphone),
-      service: join(service?.name, service?.model),
-      ai: config.cleanup.enabled
-        ? join(t("settings.summary.ai_on"), style ? styleDisplayName(style, app.styleDefaults, app.lang) : null) : t("settings.summary.ai_off"),
+      service: join(service?.name, t(config.cleanup.enabled ? "settings.summary.ai_on" : "settings.summary.ai_off"),
+        config.cleanup.enabled && style ? styleDisplayName(style, app.styleDefaults, app.lang) : null),
       insertion: join(t(PASTE_METHOD_KEYS[config.paste.method]), rules ? t("settings.summary.app_rules", { count: rules }) : null),
       history: t(config.history.enabled ? "settings.summary.history_on" : "settings.summary.history_off"),
       general: join(label(languageOptions, view.language), label(themeOptions, view.theme)),
@@ -407,14 +405,13 @@
       <div class="card links">
         <SettingsLink section="shortcuts" icon="keyboard" title={t(titles.shortcuts)} summary={summaries.shortcuts} warning={!!app.hotkey.error} />
         <SettingsLink section="recording" icon="mic" title={t(titles.recording)} summary={summaries.recording} />
-        <SettingsLink section="service" icon="profiles" title={t(titles.service)} summary={summaries.service} />
-        <SettingsLink section="ai" icon="wand" title={t(titles.ai)} summary={summaries.ai} />
+        <SettingsLink section="service" icon="key" title={t(titles.service)} summary={summaries.service} />
         <SettingsLink section="insertion" icon="insert" title={t(titles.insertion)} summary={summaries.insertion} />
         <SettingsLink section="history" icon="shield" title={t(titles.history)} summary={summaries.history} />
         <SettingsLink section="general" icon="settings" title={t(titles.general)} summary={summaries.general} />
       </div>
     {:else if section === "service"}
-      <Profiles />
+      <Services onkeysaved={() => { keySaved++; }} />
     {:else if section === "usage"}
       <Usage />
     {:else if section === "ask"}
@@ -454,7 +451,7 @@
           {/if}
         </ul>
         {#if cleanupMissing}
-          <Banner tone="warning">{t("settings.voice_modes_setup")} <a href={routeHash("settings", "ai")}>{t("settings.voice_modes_open_cleanup")}</a></Banner>
+          <Banner tone="warning">{t("settings.voice_modes_setup")} <a href={routeHash("settings", "service")}>{t("settings.voice_modes_open_cleanup")}</a></Banner>
         {/if}
       </section>
     {:else if section === "recording"}
@@ -512,11 +509,8 @@
           {/if}
         {/if}
       </section>
-    {:else if section === "ai"}
-      <section class="card stack" aria-labelledby="settings-cleanup">
-        <h2 id="settings-cleanup">{t("cleanup.title")}</h2>
-        <CleanupSettings onkeysaved={() => { keySaved++; }} /><CleanupStyles />
-      </section>
+    {:else if section === "styles"}
+      <section class="card stack"><CleanupStyles /></section>
       <section class="card stack" aria-labelledby="settings-translate">
         <h2 id="settings-translate">{t("settings.translate_shortcut")}</h2>
         <Select label={t("settings.translate_language")} options={translateOptions} value={view.translateLanguage}
@@ -533,7 +527,6 @@
           </Field>
         {/if}
       </section>
-      <div class="card links"><SettingsLink section="ask" title={t("ask.title")} summary={t("ask.description")} /></div>
     {:else if section === "insertion"}
       <section class="card stack" aria-label={t(titles.insertion)}>
         <Select label={t("settings.paste_method")} options={pasteMethodOptions} value={view.pasteMethod}

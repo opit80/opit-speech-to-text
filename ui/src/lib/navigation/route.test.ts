@@ -19,6 +19,7 @@ describe("parseLocation", () => {
   it("keeps the addresses of moved pages working", () => {
     expect(parseLocation("#/history?q=x")).toEqual(at("home"));
     expect(parseLocation("#/profiles")).toEqual(at("settings", "service"));
+    expect(parseLocation("#/settings/ai")).toEqual(at("settings", "service"));
     expect(parseLocation("#/usage")).toEqual(at("settings", "usage"));
   });
   it("falls back to home", () => {

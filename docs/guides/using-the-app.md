@@ -45,27 +45,26 @@ The sidebar has Dictate, Files, Dictionary and Settings.
 | Dictate | A start/stop button with the current state, a service switch when two or more transcription services exist, a style switch when AI cleanup is on, and every stored dictation below, grouped by day. Search matches Turkish letters loosely (`ı`/`i`, `ş`/`s` …). Each dictation is one line with a copy button; open it to read all of it, edit it, delete it, play its audio when audio saving is on, or select a misrecognised word and use **Add to dictionary**. Warns when the active service has no API key. |
 | Files | Transcribe an audio or video file with the active service while dictation stays available. See [File transcription](file-transcription.md). |
 | Dictionary | Words to spell correctly and misheard words with their correction, stored in `user.yaml`. **Replacements and silence phrases** holds the remaining rules. **Advanced** has number spelling, a text preview, the context sentence with its prompt budget, and raw YAML editing. |
-| Settings | Seven pages, each showing its current value in the list: Shortcuts, Microphone and recording, Transcription service, AI, Text insertion, History and privacy, and General. |
+| Settings | Six pages, each showing its current value in the list: Shortcuts, Microphone and recording, Services and API keys, Text insertion, History and privacy, and General. |
 
 Closing the window keeps the app running in the tray; open it again from the tray icon.
 
 ## Settings
 
 Most Settings controls save immediately. AI cleanup, Ask, transcription services and the dictionary
-have a **Save** button.
+have a save button.
 
 | Settings page | What it holds |
 |---|---|
 | Shortcuts | Every shortcut in one list, the shortcut switch and the toggle or push-to-talk mode. |
 | Microphone and recording | Microphone and its test, recording limit, live text, sounds, status overlay position and other apps' sound. |
-| Transcription service | Services from presets: base URL, model, language, prompt options and a fallback service. Store or remove the API key and test the connection. |
-| AI | AI cleanup, its styles, the translation language, and Ask on its own page. |
+| Services and API keys | Both services a dictation passes through, one below the other. **Speech to text**: pick a service, store or remove its API key, set model and language, test the connection; address, prompt options, a fallback service and a second account are under **Advanced**. **AI cleanup**: its service, API key, on/off switch and active style. Links lead to styles and translation, and to Ask. A new speech service is used only after its key passes the test, or when you choose **Use this service**. |
 | Text insertion | How text is inserted, what happens afterwards, and per-app rules on their own page. |
 | History and privacy | What is stored and for how long, clearing the history, and Usage: dictation count, recording time, written characters and average processing time. Usage counts only retained history; it is not provider billing or quota. |
 | General | Interface language, theme, startup, updates and folders. |
 
 Style shortcuts are in each style editor's **More** section. Service forms keep format, processing and
-fallback options under **More**. Hidden settings retain their saved values and continue to apply.
+fallback options under **Advanced**. Hidden settings retain their saved values and continue to apply.
 
 **AI cleanup** is optional. Saving a working key turns it on; see [AI cleanup](ai-cleanup.md).
 
