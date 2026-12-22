@@ -1,4 +1,5 @@
 import type { Dictation } from "../../lib/bridge/types";
+import { dayKey } from "../../lib/utils/format";
 
 /** Rows per History page ("Load more"). */
 export const HISTORY_PAGE = 50;
@@ -9,6 +10,19 @@ export const HISTORY_PAGE = 50;
  */
 export function refreshWindow(visibleCount: number, loadingMore: boolean): number {
   return visibleCount + (loadingMore ? HISTORY_PAGE : 0);
+}
+
+/** Splits rows, already newest first, into runs of the same local day. The order never changes. */
+export function groupByDay(rows: Dictation[]): { key: string; at: number; rows: Dictation[] }[] {
+  const groups: { key: string; at: number; rows: Dictation[] }[] = [];
+  for (const row of rows) {
+    const day = dayKey(row.created_at_ms);
+    const last = groups.at(-1);
+    if (last && dayKey(last.at) === day) last.rows.push(row);
+    // The first row's id keeps keys unique when a clock change makes a day appear twice.
+    else groups.push({ key: groups.some((g) => dayKey(g.at) === day) ? `${day}#${row.id}` : day, at: row.created_at_ms, rows: [row] });
+  }
+  return groups;
 }
 
 /** Identifies the list a request was made for: the search generation and the latest list load. */

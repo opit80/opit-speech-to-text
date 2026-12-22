@@ -54,9 +54,9 @@
     </div>
     {#if status.cancel_action}
       <div class="cancel">
-        <Button variant="ghost" disabled={busy || disabled} aria-label={t(status.cancel_action === "skip_cleanup" ? "home.skip_cleanup" : "home.cancel")}
+        <Button disabled={busy || disabled}
           onclick={() => { if (status.cancel_action) oncancel(status.cancel_action); }}>
-          {#if status.cancel_action === "skip_cleanup"}{t("home.skip_cleanup")}{:else}<Icon name="x" />{/if}
+          {#if status.cancel_action === "cancel"}<Icon name="x" />{/if}{t(status.cancel_action === "skip_cleanup" ? "home.skip_cleanup" : "home.cancel")}
         </Button>
       </div>
     {/if}

@@ -6,9 +6,9 @@
   import { api } from "../../lib/bridge/api";
   import { app, errorText, loadStyleDefaults, t } from "../../lib/state/app.svelte";
   import { onHistoryAdded, onHistoryUpdated } from "../../lib/bridge/events";
-  import { formatClock, formatDateTime, formatSeconds } from "../../lib/utils/format";
+  import { formatClock, formatDay, formatSeconds, formatTime } from "../../lib/utils/format";
   import { expandToWords } from "./selection";
-  import { HISTORY_PAGE, refreshHistory, refreshWindow, sameList } from "./history";
+  import { groupByDay, HISTORY_PAGE, refreshHistory, refreshWindow, sameList } from "./history";
   import { canEditRow, canLearnFrom, editIssue, editorRows, type EditIssue } from "./learning";
   import type { MessageKey } from "../../lib/i18n";
   import { toast } from "../../lib/state/toast.svelte";
@@ -66,10 +66,18 @@
   const editIssueKeys: Record<EditIssue, MessageKey> = {
     empty: "history.edit_empty", nul: "history.edit_nul", too_long: "history.edit_too_long",
   };
+  const days = $derived(groupByDay(rows));
+  // A search or a failed load can show no rows while history still has some.
+  const nothingToClear = $derived(!rows.length && !query && !listError);
   let disposed = false;
   let generation = 0;
   let listRequest = 0;
   let refreshPending = false;
+
+  /** The profile's current name; a deleted profile leaves only its id. */
+  function profileName(id: string): string {
+    return app.config?.profiles.find((profile) => profile.id === id)?.name ?? id;
+  }
 
   function merge(newRows: Dictation[], oldRows: Dictation[]): Dictation[] {
     return [...new Map([...oldRows, ...newRows].map((row) => [row.id, row])).values()]
@@ -365,7 +373,7 @@
   <PageHeader title={t("history.title")}>
     {#snippet actions()}
       <a href="#/usage">{t("nav.usage")}</a>
-      <Button variant="danger" disabled={mutationBusy || listBusy} onclick={() => {
+      <Button disabled={mutationBusy || listBusy || nothingToClear} onclick={() => {
         clearCount = rows.length; mutationError = null; clearOpen = true;
       }}>{t("history.clear")}</Button>
     {/snippet}
@@ -391,19 +399,44 @@
       {#if mutationError && !deleteOpen && !clearOpen}<Banner tone="error">{mutationError}</Banner>{/if}
       {#if listBusy && !rows.length}<p class="muted" role="status">{t("common.loading")}</p>
       {:else if !rows.length && !listError}<p class="muted">{query ? t("history.no_results", { query }) : t("history.empty")}</p>{/if}
+      {#each days as day (day.key)}
+      <section class="day" aria-labelledby={`day-${day.key}`}>
+      <h2 id={`day-${day.key}`}>{formatDay(day.at, app.lang)}</h2>
       <ul>
-        {#each rows as row (row.id)}
+        {#each day.rows as row (row.id)}
           {@const original = originalOf(row)}
           <li class:failed={row.status === "failed"}>
-            <div class="metadata muted">
-              <time datetime={new Date(row.created_at_ms).toISOString()}>{formatDateTime(row.created_at_ms, app.lang)}</time>
-              <span>{row.mode === "ask" ? t("ask.history_agent", { agent: row.agent ?? "" }) : row.profile_id}</span>
-              {#if isVoiceMode(row.mode)}<ModeBadge mode={row.mode} model={row.cleanup_model} />
-              {:else}<CleanupMarker status={row.cleanup_status} model={row.cleanup_model} styleId={row.cleanup_style_id} />{/if}
-              {#if row.language}<span>{t("history.language", { language: row.language.toUpperCase() })}</span>{/if}
-              <span>{t("history.latency", { seconds: formatSeconds(row.latency_ms, app.lang) })}</span>
-              <span>{t("history.audio_length", { duration: formatClock(row.audio_ms) })}</span>
-              {#if editedIds.includes(row.id)}<span class="edited">{t("history.edited")}</span>{/if}
+            <div class="row-top">
+              <div class="metadata muted">
+                <time datetime={new Date(row.created_at_ms).toISOString()}>{formatTime(row.created_at_ms, app.lang)}</time>
+                <span>{row.mode === "ask" ? t("ask.history_agent", { agent: row.agent ?? "" }) : profileName(row.profile_id)}</span>
+                {#if isVoiceMode(row.mode)}<ModeBadge mode={row.mode} model={row.cleanup_model} />
+                {:else}<CleanupMarker status={row.cleanup_status} model={row.cleanup_model} styleId={row.cleanup_style_id} />{/if}
+                {#if row.language}<span>{t("history.language", { language: row.language.toUpperCase() })}</span>{/if}
+                <span>{t("history.latency", { seconds: formatSeconds(row.latency_ms, app.lang) })}</span>
+                <span>{t("history.audio_length", { duration: formatClock(row.audio_ms) })}</span>
+                {#if editedIds.includes(row.id)}<span class="edited">{t("history.edited")}</span>{/if}
+              </div>
+              <div class="actions">
+                {#if row.status === "failed"}
+                  {#if canRetryRow(row)}<Button busy={retryingIds.includes(row.id)} disabled={mutationBusy || !row.audio_path || app.config?.history.enabled === false}
+                    onclick={() => void retry(row)}>{t("common.retry")}</Button>{/if}
+                {:else}
+                <Button variant="ghost" title={t("common.copy")} aria-label={t("common.copy")}
+                  busy={copying === String(row.id)} disabled={copying !== null} onclick={() => void copy(row)}><Icon name="copy" /></Button>
+                {/if}
+                {#if row.audio_path}
+                  <Button variant="ghost" title={t("history.play")} aria-label={t("history.play")}
+                    disabled={mutationBusy} onclick={() => void play(row)}><Icon name="play" /></Button>
+                {/if}
+                {#if canEditRow(row)}<Button variant="ghost" title={t("history.edit")} aria-label={t("history.edit")} data-edit-row={row.id}
+                  disabled={mutationBusy || editBusy || offer !== null || editingId === row.id} onclick={() => void startEdit(row)}><Icon name="pencil" /></Button>{/if}
+                {#if row.status !== "failed" && row.mode === "dictation"}<Button variant="ghost" title={t("history.add_correction")} aria-label={t("history.add_correction")}
+                  disabled={mutationBusy || rawIds.includes(row.id) || editingId === row.id} onpointerdown={(event) => event.preventDefault()}
+                  onclick={(event) => addCorrection(row, event.currentTarget)}><Icon name="wand" /></Button>{/if}
+                <Button variant="ghost" title={t("common.delete")} aria-label={t("common.delete")} disabled={mutationBusy}
+                  onclick={() => { deleteTarget = row; mutationError = null; deleteOpen = true; }}><Icon name="trash" /></Button>
+              </div>
             </div>
             {#if row.status === "failed"}
               <p class="failure"><span class="failed-badge">{t("history.failed")}</span> {t(`error.kind.${row.error_code ?? "rejected"}`)}</p>
@@ -427,7 +460,7 @@
               aria-label={t("history.transcript")} onbeforeinput={(event) => event.preventDefault()}>{rawIds.includes(row.id) ? row.raw_text : row.text}</div>
             {#if row.status !== "ok"}<p class="muted">{t(row.status === "empty" ? "dictation.empty" : "dictation.hallucination")}</p>{/if}
             {#if row.raw_text !== row.text && !isVoiceMode(row.mode)}
-              <Button variant="ghost" aria-pressed={rawIds.includes(row.id)} onclick={() => { rawIds = rawIds.includes(row.id) ? rawIds.filter((id) => id !== row.id) : [...rawIds, row.id]; }}>{t(row.mode === "ask" ? (rawIds.includes(row.id) ? "ask.answer" : "ask.request") : (rawIds.includes(row.id) ? "cleanup.final" : "cleanup.raw"))}</Button>
+              <div class="raw-toggle"><Button variant="ghost" aria-pressed={rawIds.includes(row.id)} onclick={() => { rawIds = rawIds.includes(row.id) ? rawIds.filter((id) => id !== row.id) : [...rawIds, row.id]; }}>{t(row.mode === "ask" ? (rawIds.includes(row.id) ? "ask.answer" : "ask.request") : (rawIds.includes(row.id) ? "cleanup.final" : "cleanup.raw"))}</Button></div>
             {/if}
             {/if}
             {#if original}
@@ -451,29 +484,11 @@
                 </dl>
               </details>
             {/if}
-            <div class="row actions">
-              {#if row.status === "failed"}
-                {#if canRetryRow(row)}<Button busy={retryingIds.includes(row.id)} disabled={mutationBusy || !row.audio_path || app.config?.history.enabled === false}
-                  onclick={() => void retry(row)}>{t("common.retry")}</Button>{/if}
-              {:else}
-              <Button variant="ghost" title={t("common.copy")} aria-label={t("common.copy")}
-                busy={copying === String(row.id)} disabled={copying !== null} onclick={() => void copy(row)}><Icon name="copy" /></Button>
-              {/if}
-              {#if row.audio_path}
-                <Button variant="ghost" title={t("history.play")} aria-label={t("history.play")}
-                  disabled={mutationBusy} onclick={() => void play(row)}><Icon name="play" /></Button>
-              {/if}
-              {#if canEditRow(row)}<Button variant="ghost" title={t("history.edit")} aria-label={t("history.edit")} data-edit-row={row.id}
-                disabled={mutationBusy || editBusy || offer !== null || editingId === row.id} onclick={() => void startEdit(row)}><Icon name="pencil" /></Button>{/if}
-              {#if row.status !== "failed" && row.mode === "dictation"}<Button variant="ghost" title={t("history.add_correction")} aria-label={t("history.add_correction")}
-                disabled={mutationBusy || rawIds.includes(row.id) || editingId === row.id} onpointerdown={(event) => event.preventDefault()}
-                onclick={(event) => addCorrection(row, event.currentTarget)}><Icon name="wand" /></Button>{/if}
-              <Button variant="ghost" title={t("common.delete")} aria-label={t("common.delete")} disabled={mutationBusy}
-                onclick={() => { deleteTarget = row; mutationError = null; deleteOpen = true; }}><Icon name="trash" /></Button>
-            </div>
           </li>
         {/each}
       </ul>
+      </section>
+      {/each}
       {#if audioBusy}<p class="muted" role="status">{t("common.loading")}</p>{/if}
       <audio bind:this={audio} controls hidden={!audioUrl} aria-label={t("history.play")} onerror={() => {
         if (audioUrl) playbackError({ code: "provider", kind: "audio", message: "" });
@@ -509,17 +524,22 @@
 <style>
   input { width: 100%; }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { padding: var(--space-4) 0; }
-  li:first-child { padding-top: 0; }
+  .day + .day { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+  h2 { font-size: var(--text-md); margin-bottom: var(--space-1); }
+  li { padding: var(--space-2) 0; }
   li + li { border-top: 1px solid var(--border); }
-  .metadata { display: flex; gap: var(--space-3); flex-wrap: wrap; font-size: var(--text-sm); margin-bottom: var(--space-2); }
+  .row-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+  /* Lines up with the 32px icon buttons beside it. */
+  .metadata { display: flex; column-gap: var(--space-3); flex-wrap: wrap; min-width: 0; font-size: var(--text-sm); line-height: 20px; padding: 6px 0; }
   .transcript { white-space: pre-wrap; overflow-wrap: anywhere; }
   textarea { width: 100%; resize: vertical; }
   .edit-actions { justify-content: flex-end; }
   .edited { font-weight: 600; color: var(--text); }
   .failure { color: var(--danger); }
   .failed-badge { display: inline-block; font-size: var(--text-sm); font-weight: 600; border: 1px solid currentColor; border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); margin-right: var(--space-2); }
-  .actions { justify-content: flex-end; margin-top: var(--space-2); }
+  .actions { display: flex; flex-shrink: 0; }
+  .actions :global(button.ghost) { min-width: 32px; padding: 0 var(--space-2); }
+  .raw-toggle :global(button) { min-height: 24px; padding: 0; color: var(--accent); font-size: var(--text-sm); }
   audio { width: 100%; }
   .original { margin-top: var(--space-2); }
   .original summary { cursor: pointer; color: var(--accent); font-size: var(--text-sm); width: fit-content; }

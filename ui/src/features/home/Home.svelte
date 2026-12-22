@@ -384,8 +384,6 @@
 <style>
   .home-cards { display: flex; flex-direction: column; gap: var(--space-4); }
   .recent-header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-  a { color: var(--accent); text-underline-offset: 2px; }
-  a:hover { color: var(--accent-hover); }
   .recent-list { list-style: none; padding: 0; margin: 0; }
   li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; }
   li + li { border-top: 1px solid var(--border); }

@@ -16,7 +16,7 @@
   import { app, errorText, t } from "../../lib/state/app.svelte";
   import type { MessageKey } from "../../lib/i18n";
   import {
-    LANGUAGES, PROVIDER_KEYS, fixedAudioFormat, newProfileKeyRef, profileKeyNonce, profileProblems, storedAudioFormat, uniqueProfileId, type ProfileProblem,
+    PROVIDER_KEYS, fixedAudioFormat, newProfileKeyRef, profileKeyNonce, profileProblems, storedAudioFormat, transcriptionLanguages, uniqueProfileId, type ProfileProblem,
   } from "./profiles";
   import type { Profile } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -77,15 +77,7 @@
   const insecure = $derived(draft.base_url.trim().toLowerCase().startsWith("http://"));
   const live = $derived(app.config?.profiles.find((p) => p.id === original.id) ?? null);
   const changedElsewhere = $derived(!isNew && !saveBusy && live !== null && canonical(live) !== canonical(original));
-  const languageNames = $derived(displayNames(app.lang));
-  const languageOptions = $derived.by(() => {
-    const codes: string[] = [...LANGUAGES];
-    if (!codes.includes(draft.language)) codes.push(draft.language);
-    return codes.map((code) => ({
-      value: code,
-      label: code === "auto" ? t("profiles.language_auto") : `${languageNames?.of(code) ?? code} (${code})`,
-    }));
-  });
+  const languageOptions = $derived(transcriptionLanguages(app.lang, draft.language, t("profiles.language_auto")));
   const fallbackOptions = $derived.by(() => {
     const others = all.filter((p) => p.id !== draft.id).map((p) => ({ value: p.id, label: p.name }));
     const current = draft.fallback_profile_id;
@@ -95,14 +87,6 @@
 
   function canonical(p: Profile): string {
     return JSON.stringify(p, Object.keys(p).sort());
-  }
-
-  function displayNames(lang: string): Intl.DisplayNames | null {
-    try {
-      return new Intl.DisplayNames([lang], { type: "language" });
-    } catch {
-      return null;
-    }
   }
 
   function problemFor(...kinds: ProfileProblem[]): string | null {

@@ -4,6 +4,7 @@
   import { app, errorText, t } from "../../lib/state/app.svelte";
   import { onFileProgress } from "../../lib/bridge/events";
   import { acceptFileSnapshot, fileRunning, mergeFileEvent } from "./files";
+  import { transcriptionLanguages } from "../profiles/profiles";
   import { formatClock } from "../../lib/utils/format";
   import type { FileOutputFormat, FileState } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -36,6 +37,10 @@
   const running = $derived(fileRunning(job.phase));
   const activeProfile = $derived(app.config?.profiles.find((p) => p.id === app.config?.active_profile_id));
   const canSpeakers = $derived(activeProfile?.provider === "elevenlabs");
+  const languages = $derived([
+    { value: "", label: t("files.profile_default") },
+    ...transcriptionLanguages(app.lang, language, t("profiles.language_auto")),
+  ]);
   const formats = $derived([
     { value: "txt", label: t("files.txt") },
     { value: "srt", label: t("files.srt"), disabled: !job.result?.timestamps_available },
@@ -120,7 +125,7 @@
       switch (action) {
         case "pick": next = await api.filePick(confirmedRevision); break;
         case "start":
-          next = await api.fileStart({ language: language.trim() || null, cleanup, speakers: speakers && canSpeakers }, confirmedRevision);
+          next = await api.fileStart({ language: language || null, cleanup, speakers: speakers && canSpeakers }, confirmedRevision);
           break;
         case "discard": next = await api.fileDiscard(confirmedRevision ?? job.revision); break;
       }
@@ -157,9 +162,7 @@
     <p class="muted">{t("files.profile", { name: activeProfile?.name ?? t("files.profile_default") })}</p>
     <fieldset disabled={running || busy}>
       <legend>{t("files.options")}</legend>
-      <Field label={t("files.language")} info={t("files.language_hint")}>
-        {#snippet children(id, describedBy)}<input {id} aria-describedby={describedBy} bind:value={language} placeholder={t("files.profile_default")} maxlength="12" />{/snippet}
-      </Field>
+      <Select label={t("files.language")} info={t("files.language_hint")} options={languages} bind:value={language} />
       <Switch checked={cleanup} label={t("files.cleanup")} info={t("files.cleanup_hint")} onchange={(value) => cleanup = value} />
       {#if canSpeakers}<Switch checked={speakers} label={t("files.speakers")} info={t("files.speakers_hint")} onchange={(value) => speakers = value} />{/if}
     </fieldset>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  PROVIDER_KEYS, fixedAudioFormat, newProfileKeyRef, presetProfile, profileProblems, slugify, storedAudioFormat, supportsLiveText, uniqueProfileId,
+  PROVIDER_KEYS, fixedAudioFormat, newProfileKeyRef, presetProfile, profileProblems, slugify, storedAudioFormat, supportsLiveText,
+  transcriptionLanguages, uniqueProfileId,
 } from "./profiles";
 import type { AppConfig, Profile, ProviderKind } from "../../lib/bridge/types";
 
@@ -105,5 +106,18 @@ describe("provider kinds", () => {
     expect(storedAudioFormat("deepgram", "flac")).toBe("wav");
     expect(storedAudioFormat("openai_compatible", "flac")).toBe("flac");
     expect(storedAudioFormat("elevenlabs", "flac")).toBe("flac");
+  });
+});
+
+describe("transcriptionLanguages", () => {
+  it("names languages in the UI language and labels automatic detection", () => {
+    const options = transcriptionLanguages("tr", "tr", "Otomatik algıla");
+    expect(options[0]).toEqual({ value: "tr", label: "Türkçe (tr)" });
+    expect(options.at(-1)).toEqual({ value: "auto", label: "Otomatik algıla" });
+  });
+  it("keeps an unlisted stored code selectable and adds nothing for an empty one", () => {
+    expect(transcriptionLanguages("en", "sv", "Auto").at(-1)).toEqual({ value: "sv", label: "Swedish (sv)" });
+    expect(transcriptionLanguages("en", "", "Auto").at(-1)?.value).toBe("auto");
+    expect(transcriptionLanguages("en", "not a code", "Auto").at(-1)?.label).toBe("not a code (not a code)");
   });
 });
