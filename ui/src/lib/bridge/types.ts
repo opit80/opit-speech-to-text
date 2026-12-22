@@ -26,6 +26,13 @@ export interface DictationStatus {
   message?: string;
 }
 
+/** The running recording: microphone level (0..1) and length. */
+export interface RecordingProgress {
+  level: number;
+  elapsed_ms: number;
+  max_ms: number;
+}
+
 export type AudioFormat = "flac" | "wav";
 export type ResponseFormat = "verbose_json" | "json";
 export type ProviderKind = "openai_compatible" | "elevenlabs" | "local_whisper" | "deepgram";
@@ -400,6 +407,12 @@ export interface LinuxShortcutState {
   conflict: boolean;
 }
 
+export interface CleanupConnection {
+  base_url: string;
+  model: string;
+  api_key_ref: string | null;
+  reasoning_effort: string | null;
+}
 export interface CleanupConfig {
   enabled: boolean;
   base_url: string;
@@ -411,6 +424,8 @@ export interface CleanupConfig {
   reasoning_effort: string | null;
   active_style_id: string;
   styles: CleanupStyle[];
+  /** Services used before, newest first; switching back restores their model. */
+  recent: CleanupConnection[];
 }
 export interface CleanupPreset { id: string; name: string; key_url: string; config: CleanupConfig }
 /** A service of the built-in catalogue; Rust `cleanup::CatalogService`. */

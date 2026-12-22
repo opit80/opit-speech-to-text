@@ -16,7 +16,6 @@
   import Dialog from "../../lib/components/Dialog.svelte";
   import Field from "../../lib/components/Field.svelte";
   import HotkeyInput from "../dictation/HotkeyInput.svelte";
-  import InfoTip from "../../lib/components/InfoTip.svelte";
   import Switch from "../../lib/components/Switch.svelte";
 
   const uid = $props.id();
@@ -141,7 +140,7 @@
 </script>
 
 <div class="stack" role="group" aria-labelledby={`${uid}-title`}>
-  <h2 id={`${uid}-title`}><InfoTip text={t("styles.hint")}>{t("styles.title")}</InfoTip></h2>
+  <h2 id={`${uid}-title`}>{t("styles.title")}</h2>
   {#if defaultsError}
     <Banner tone="error">{defaultsError}
       {#snippet action()}<Button onclick={() => void loadDefaults()}>{t("common.reload")}</Button>{/snippet}
@@ -169,7 +168,7 @@
   {#if app.capabilities?.platform === "linux"}
     {#each styles as style (style.id)}
       <HotkeyInput keys={style.hotkey} optional target={`style:${style.id}`} label={t("settings.style_shortcut_named", { name: nameOf(style) })}
-        info={t("styles.shortcut_hint")} onchange={(keys) => saveConfig((c) => {
+        onchange={(keys) => saveConfig((c) => {
           const current = c.cleanup.styles.find((item) => item.id === style.id);
           if (current) current.hotkey = keys;
         }).then(() => {})} />
@@ -188,7 +187,7 @@
             aria-invalid={problem === "name"} required={!draftBuiltin} maxlength="80" autocomplete="off" />{/snippet}
         </Field>
         {#if draft.id !== "raw"}
-          <Field label={t("styles.prompt")} info={draftBuiltin ? t("styles.prompt_hint") : t("styles.prompt_hint_custom")}
+          <Field label={t("styles.prompt")} info={draftBuiltin ? t("styles.prompt_hint") : undefined}
             error={problem === "prompt" ? t("styles.prompt_required") : null}>
             {#snippet children(id, describedBy)}<textarea {id} rows="7" bind:value={draft!.prompt} aria-describedby={describedBy}
               aria-invalid={problem === "prompt"} required={!draftBuiltin}
@@ -208,7 +207,7 @@
           <summary>{t("common.more")}</summary>
           <div class="stack more-body">
           {#if draft.id !== "raw"}
-          <Field label={t("styles.model")} info={t("styles.model_hint")}>
+          <Field label={t("styles.model")}>
             {#snippet children(id, describedBy)}<input {id} value={draft!.model ?? ""} aria-describedby={describedBy}
               placeholder={app.config?.cleanup.model ?? ""} autocomplete="off" spellcheck="false"
               oninput={(e) => { if (draft) draft.model = e.currentTarget.value; }} />{/snippet}
@@ -216,7 +215,7 @@
           {/if}
           <Switch label={t("styles.in_cycle")} bind:checked={draft.in_cycle} />
           <HotkeyInput keys={draft.hotkey} optional target={`style:${draft.id}`} config={validationConfig}
-            label={t("styles.shortcut")} info={t("styles.shortcut_hint")}
+            label={t("styles.shortcut")}
             onchange={(keys) => { if (draft) draft.hotkey = keys; }} />
           </div>
         </details>
@@ -247,7 +246,7 @@
   li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; flex-wrap: wrap; }
   li + li { border-top: 1px solid var(--border); }
   .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  summary { cursor: pointer; font-weight: 600; }
+  summary { font-weight: 600; }
   .more-body { margin-top: var(--space-3); }
   .note { font-size: var(--text-sm); }
   .meta { display: flex; gap: var(--space-2); font-size: var(--text-sm); }

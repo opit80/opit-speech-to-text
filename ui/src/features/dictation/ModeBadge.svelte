@@ -10,5 +10,5 @@
 {#if key}<span class="mode" title={model ?? undefined}>{t(key)}</span>{/if}
 
 <style>
-  .mode { display: inline-block; font-size: var(--text-sm); font-weight: 600; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 var(--space-2); }
+  .mode { display: inline-block; font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); background: var(--control); border-radius: var(--radius-sm); padding: 0 var(--space-2); }
 </style>

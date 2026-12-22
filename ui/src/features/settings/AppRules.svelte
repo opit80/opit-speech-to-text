@@ -251,7 +251,7 @@
 
 {#if view}
   {#if !view.enabled}
-  <Switch label={t("app_rules.enabled")} info={t("app_rules.enabled_hint")} checked={view.enabled}
+  <Switch label={t("app_rules.enabled")} checked={view.enabled}
     onchange={(v) => void save((rules) => rules, v)} />
   {/if}
   {#if view.rules.length}
@@ -272,8 +272,8 @@
             <Button id={`${uid}-${rule.id}-down`} variant="ghost" disabled={index === view.rules.length - 1}
               aria-label={t("app_rules.move_down_named", { app: name })} title={t("app_rules.move_down_named", { app: name })}
               onclick={() => void move(rule.id, 1)}><Icon name="down" /></Button>
-            <Button variant="ghost" aria-label={t("app_rules.edit_named", { app: name })} onclick={() => edit(rule)}>{t("common.edit")}</Button>
-            <Button variant="ghost" aria-label={t("app_rules.delete_named", { app: name })} onclick={() => askDelete(rule)}>{t("common.delete")}</Button>
+            <Button variant="ghost" aria-label={t("app_rules.edit_named", { app: name })} title={t("common.edit")} onclick={() => edit(rule)}><Icon name="pencil" /></Button>
+            <Button variant="ghost" aria-label={t("app_rules.delete_named", { app: name })} title={t("common.delete")} onclick={() => askDelete(rule)}><Icon name="trash" /></Button>
           </span>
         </li>
       {/each}
@@ -291,19 +291,19 @@
       <fieldset class="stack" disabled={saving}>
         <div class="picker">
           <div class="grow">
-            <Select label={t("app_rules.running")} info={t("app_rules.running_hint")} options={runningOptions}
+            <Select label={t("app_rules.running")} options={runningOptions}
               value={pickedApp?.exe ?? ""} disabled={runningBusy} onchange={pick} />
           </div>
           <Button variant="ghost" busy={runningBusy} aria-label={t("settings.refresh")} title={t("settings.refresh")}
             onclick={() => void loadRunning()}><Icon name="retry" /></Button>
         </div>
         {#if runningError}<Banner tone="error">{runningError}</Banner>{/if}
-        <Field id={`${uid}-exe`} label={t("app_rules.exe")} info={t("app_rules.exe_hint")}
+        <Field id={`${uid}-exe`} label={t("app_rules.exe")}
           error={problem === "required" ? t("app_rules.exe_required") : problem === "invalid" ? t("app_rules.exe_invalid") : null}>
           {#snippet children(id, describedBy)}<input {id} bind:value={draft!.exe} aria-describedby={describedBy}
-            aria-invalid={problem !== null} required maxlength="260" autocomplete="off" spellcheck="false" />{/snippet}
+            aria-invalid={problem !== null} placeholder={t("app_rules.exe_placeholder")} required maxlength="260" autocomplete="off" spellcheck="false" />{/snippet}
         </Field>
-        <Field label={t("app_rules.title_contains")} info={t("app_rules.title_contains_hint")}>
+        <Field label={`${t("app_rules.title_contains")} (${t("common.optional")})`}>
           {#snippet children(id, describedBy)}<input {id} bind:value={draft!.title_contains} aria-describedby={describedBy}
             autocomplete="off" spellcheck="false" />{/snippet}
         </Field>
@@ -312,7 +312,7 @@
             <Button variant="ghost" onclick={() => { if (draft && pickedApp) draft.title_contains = pickedApp.title; }}>{t("app_rules.use_title")}</Button>
           </div>
         {/if}
-        <Select label={t("app_rules.style")} info={t("app_rules.style_hint")} options={styleOptions} value={draft.style_id ?? ""}
+        <Select label={t("app_rules.style")} options={styleOptions} value={draft.style_id ?? ""}
           onchange={(v) => { if (draft) draft.style_id = v || null; }} />
         <Select label={t("app_rules.profile")} options={profileOptions} value={draft.profile_id ?? ""}
           onchange={(v) => { if (draft) draft.profile_id = v || null; }} />

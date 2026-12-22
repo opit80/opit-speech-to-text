@@ -5,7 +5,7 @@ and pastes its answer at the cursor or leaves it on the clipboard.
 
 ## Setup
 
-Assign the **Ask an agent** shortcut in **Settings → Shortcuts**, then open **Settings → Services and API keys → Ask**.
+Assign the **Ask an agent** shortcut in **Settings → Shortcuts**, then open **Settings → Ask an agent**.
 Select one agent:
 
 - **OpenAI-compatible chat:** set the chat endpoint and model. Save an API key if your service

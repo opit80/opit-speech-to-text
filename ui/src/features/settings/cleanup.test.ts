@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupService, cleanupServices, cleanupShowsConnection, cleanupValid, withCleanupService, withLiveStyles } from "./cleanup";
+import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupService, cleanupServices, cleanupShowsConnection, cleanupValid, readyServices, recentConnection, withCleanupService, withLiveStyles } from "./cleanup";
 import type { CatalogService, CleanupConfig } from "../../lib/bridge/types";
 
 const config: CleanupConfig = {
   enabled: false, base_url: "http://127.0.0.1:8080/v1", model: "my-model", api_key_ref: null,
-  prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean",
+  prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean", recent: [],
   styles: [{ id: "clean", name: "Clean", builtin: true, prompt: "", model: null, in_cycle: true, hotkey: [] }],
 };
 describe("cleanup form", () => {
@@ -54,6 +54,25 @@ describe("cleanup connection disclosure", () => {
     entry("cloud", "https://cloud.example/{ACCOUNT}/v1"), entry("desktop", "http://127.0.0.1:1234/v1"), entry("other", ""),
   ]);
   const connection = (id: string) => ({ ...config, ...services.find((s) => s.id === id)!.connection });
+  it("remembers the model of a service that is left and restores it", () => {
+    const own = { ...connection("baseten"), model: "picked", reasoning_effort: "low" };
+    const openai = withLiveStyles(withCleanupService(own, connection("openai")), own);
+    expect(openai.recent).toEqual([{ base_url: own.base_url, model: "picked", api_key_ref: "baseten", reasoning_effort: "low" }]);
+    const back = withLiveStyles(withCleanupService(openai, recentConnection("baseten", openai, services)!), openai);
+    expect(back).toMatchObject({ model: "picked", reasoning_effort: "low" });
+    expect(back.recent.map((c) => c.api_key_ref)).toEqual(["openai", "baseten"]);
+    // Another model of the same service is not a switch.
+    expect(withLiveStyles({ ...back, model: "other" }, back).recent).toEqual(back.recent);
+    expect(recentConnection("plan", back, services)).toBeUndefined();
+  });
+  it("offers only services that work without further setup", () => {
+    const ids = (live: CleanupConfig, ...keys: string[]) => readyServices(live, services, (ref) => keys.includes(ref)).map((s) => s.id);
+    expect(ids(connection("baseten"))).toEqual(["baseten"]);
+    expect(ids(connection("baseten"), "openai", "cleanup-plan")).toEqual(["baseten", "openai"]);
+    const used = [connection("local"), { ...connection("plan"), model: "a" }].map(({ base_url, model, api_key_ref }) => ({ base_url, model, api_key_ref, reasoning_effort: null }));
+    expect(ids({ ...connection("openai"), recent: used }, "cleanup-plan")).toEqual(["openai", "local", "plan"]);
+    expect(ids({ ...connection("openai"), recent: used })).toEqual(["openai", "local"]);
+  });
   it("lists presets first and every other service once", () => {
     expect(services.map((s) => s.id)).toEqual(["baseten", "openai", "local", "custom", "plan", "pay", "cloud", "desktop", "other"]);
     expect(services.find((s) => s.id === "openai")).toMatchObject({ featured: true, models: ["a", "b"], connection: { model: "openai" } });
@@ -102,11 +121,13 @@ describe("cleanup connection disclosure", () => {
 
 it("changing service preserves hidden tuning, enablement and all style settings", () => {
   const saved = { ...config, enabled: true, timeout_seconds: 37, reasoning_effort: "low", prompt_override: "saved prompt" };
-  const preset = { ...config, base_url: "https://service.example/v1", model: "preset-model", api_key_ref: "preset-key" };
+  const preset = { base_url: "https://service.example/v1", model: "preset-model", api_key_ref: "preset-key" };
   const changed = withCleanupService(saved, preset);
   expect(changed).toEqual({ ...saved, base_url: preset.base_url, model: preset.model, api_key_ref: preset.api_key_ref });
   expect(saved).toMatchObject({ timeout_seconds: 37, reasoning_effort: "low", model: "my-model" });
-  expect(withLiveStyles(changed, saved)).toEqual(changed);
+  expect(withLiveStyles(changed, saved)).toEqual({ ...changed, recent: [{
+    base_url: saved.base_url, model: "my-model", api_key_ref: null, reasoning_effort: "low",
+  }] });
 });
 
 

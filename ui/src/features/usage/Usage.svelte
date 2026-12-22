@@ -10,7 +10,6 @@
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Icon from "../../lib/components/Icon.svelte";
-  import InfoTip from "../../lib/components/InfoTip.svelte";
   import Select from "../../lib/components/Select.svelte";
 
   let period = $state<UsagePeriod>("all");
@@ -50,17 +49,17 @@
 </script>
 
 <div class="usage">
-  <div class="toolbar"><Select label={t("usage.period")} value={period} {options} onchange={(v) => { period = v as UsagePeriod; void load(); }} /><Button busy={busy} onclick={() => void load()}><Icon name="retry" />{t("settings.refresh")}</Button></div>
+  <div class="toolbar"><Select label={t("usage.period")} value={period} {options} onchange={(v) => { period = v as UsagePeriod; void load(); }} /><Button variant="ghost" {busy} aria-label={t("settings.refresh")} title={t("settings.refresh")} onclick={() => void load()}><Icon name="retry" /></Button></div>
   {#if !app.config?.history.enabled}<Banner tone="info">{t("usage.history_off")} <a href="#/settings/history">{t("common.open_settings")}</a></Banner>{/if}
   {#if error}<Banner tone="error">{error}</Banner>{/if}
   <section aria-label={t("usage.summary")} aria-busy={busy}>
     {#if busy}<p class="muted" role="status">{t("common.loading")}</p>
     {:else if stats && stats.dictations > 0}
       <dl class="metrics" in:rise>
-        <div><dt>{t("usage.dictations")}</dt><dd>{formatNumber(stats.dictations, app.lang)}</dd><p>{t("usage.successful", { count: formatNumber(stats.successful, app.lang) })}</p></div>
+        <div><dt>{t("usage.dictations")}</dt><dd>{formatNumber(stats.dictations, app.lang)}</dd>{#if stats.successful < stats.dictations}<p>{t("usage.successful", { count: formatNumber(stats.successful, app.lang) })}</p>{/if}</div>
         <div><dt>{t("usage.duration")}</dt><dd>{formatClock(stats.audio_ms)}</dd></div>
-        <div><dt><InfoTip text={t("usage.characters_hint")}>{t("usage.characters")}</InfoTip></dt><dd>{formatNumber(stats.characters, app.lang)}</dd></div>
-        <div><dt><InfoTip text={t("usage.latency_hint")}>{t("usage.latency")}</InfoTip></dt><dd>{stats.successful ? formatSeconds(stats.average_latency_ms, app.lang) : t("usage.no_result")}</dd></div>
+        <div><dt>{t("usage.characters")}</dt><dd>{formatNumber(stats.characters, app.lang)}</dd></div>
+        <div><dt>{t("usage.latency")}</dt><dd>{stats.successful ? formatSeconds(stats.average_latency_ms, app.lang) : t("usage.no_result")}</dd></div>
       </dl>
     {:else if stats}<div class="empty" in:rise><Icon name="mic" size={28} /><h2>{t("usage.empty_title")}</h2><p class="muted">{t("usage.empty_body")}</p><a href="#/home">{t("nav.home")}</a></div>{/if}
   </section>
@@ -68,7 +67,7 @@
 
 <style>
   .usage { display: flex; flex-direction: column; gap: var(--space-4); }
-  .toolbar { display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+  .toolbar { display: flex; align-items: flex-end; gap: var(--space-2); flex-wrap: wrap; }
   .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
   .metrics > div { padding: var(--space-5); border-bottom: 1px solid var(--border); }
   .metrics > div:nth-child(odd) { border-right: 1px solid var(--border); }

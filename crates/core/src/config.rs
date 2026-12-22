@@ -640,6 +640,13 @@ mod tests {
         }
         let mut old = AppConfig::from_json(&json.to_string()).unwrap();
         assert!(!old.cleanup.enabled);
+        assert!(old.cleanup.recent.is_empty());
+        old.cleanup.recent = vec![crate::cleanup::CleanupConnection {
+            base_url: "https://api.groq.com/openai/v1".into(),
+            model: "picked-model".into(),
+            api_key_ref: Some("cleanup-groq".into()),
+            reasoning_effort: None,
+        }];
         assert!(old.profiles.iter().all(|p| p.apply_cleanup));
         old.cleanup.enabled = true;
         old.cleanup.reasoning_effort = Some("none".into());

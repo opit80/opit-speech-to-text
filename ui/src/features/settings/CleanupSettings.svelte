@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
   import { app, errorText, loadStyleDefaults, saveConfig, setActiveStyle, t } from "../../lib/state/app.svelte";
-  import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupService, cleanupServices, cleanupShowsConnection, cleanupValid, hasBlank, withCleanupService, withLiveStyles, type CleanupService } from "./cleanup";
+  import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupService, cleanupServices, cleanupShowsConnection, cleanupValid, hasBlank, recentConnection, withCleanupService, withLiveStyles, type CleanupService } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
   import type { CleanupConfig, CleanupTestResult } from "../../lib/bridge/types";
   import { rise } from "../../lib/utils/motion";
@@ -17,6 +17,9 @@
   import { styleDisplayName } from "../dictation/styles";
   import { cleanupConnectionReady } from "../dictation/voice-modes";
   import { routeHash } from "../../lib/navigation/route";
+  import { leaving } from "../../lib/navigation/router.svelte";
+  import { trackUnsaved } from "../../lib/navigation/unsaved";
+  import { serviceName } from "./service-name";
   import ServiceCard from "./ServiceCard.svelte";
   import Switch from "../../lib/components/Switch.svelte";
 
@@ -26,6 +29,8 @@
   } = $props();
   // A form draft, never an independent live config. Saving uses the shared serialized chain.
   let draft = $state<CleanupConfig>(untrack(() => structuredClone($state.snapshot(app.config!.cleanup))));
+  // The draft before anything was typed; only looking at another service is not a change to lose.
+  let untouched = $state.raw<CleanupConfig>(untrack(() => $state.snapshot(draft) as CleanupConfig));
   // Several thousand model names that never change: no deep reactivity.
   let services = $state.raw<CleanupService[]>([]);
   let servicesOpen = $state(false);
@@ -61,6 +66,7 @@
   const changed = $derived(!sameCleanupConnection(draft, live));
   const dirty = $derived(changed || !!keyInput.trim());
   const usable = $derived(draft.api_key_ref === null || storedKey || !!keyInput.trim());
+  $effect(() => trackUnsaved(() => !busy && (!!keyInput.trim() || !sameCleanupConnection(draft, untouched))));
   // A new object after a refused or failed change makes the switch show the live value again.
   const view = $derived.by(() => { void revision; return { enabled: live.enabled }; });
   const activeStyle = $derived(live.styles.find((s) => s.id === live.active_style_id));
@@ -70,11 +76,11 @@
     // The saved connection may use its own key name.
     const ref = preset.id === savedService ? live.api_key_ref : preset.connection.api_key_ref;
     if (preset.id === savedService && liveReady) {
-      return { value: preset.id, label, tone: live.enabled ? "success" : undefined, note: t(live.enabled ? "services.in_use" : "services.ready") };
+      return { value: preset.id, label, active: live.enabled, tone: live.enabled ? "success" : undefined, note: t(live.enabled ? "services.in_use" : "services.ready") };
     }
-    if (preset.id === savedService && live.enabled && ref && keys[ref] === false) return { value: preset.id, label, tone: "warning", note: t("services.key_needed") };
+    if (preset.id === savedService && live.enabled && ref && keys[ref] === false) return { value: preset.id, label, active: true, tone: "warning", note: t("services.key_needed") };
     if (ref && keys[ref]) return { value: preset.id, label, note: t("services.ready") };
-    return { value: preset.id, label, note: t(preset.id === "baseten" ? "services.recommended" : preset.id === "custom" ? "profiles.provider.openai" : preset.connection.api_key_ref === null ? "services.on_device" : "services.key_needed") };
+    return { value: preset.id, label };
   }));
   const serviceItems = $derived(services.map((s): PickerItem => ({
     value: s.id,
@@ -101,7 +107,12 @@
   // Built-in style names arrive asynchronously; until then the stored names are shown.
   $effect(() => { loadStyleDefaults().catch(() => {}); });
 
-  const serviceName = (s: CleanupService) => s.id === "local" ? t("services.local_server") : s.id === "custom" ? t("services.custom") : s.name;
+  // Opened from the dictation page to change this service, which is below the speech service.
+  $effect(() => {
+    if (!loaded || leaving.focus !== "cleanup") return;
+    leaving.focus = null;
+    void tick().then(() => root?.scrollIntoView({ block: "start" }));
+  });
 
   async function setEnabled(on: boolean) {
     if (toggleBusy) return;
@@ -162,11 +173,16 @@
     } catch (e) { if (!disposed) error = errorText(e); }
   }
 
+  function adopt(next: CleanupConfig) {
+    draft = next;
+    untouched = $state.snapshot(draft) as CleanupConfig;
+  }
+
   function choose(id: string) {
     const preset = services.find((s) => s.id === id);
     if (!preset?.supported || id === selected) return;
     // Going back to the service in use restores its saved connection.
-    draft = id === savedService ? structuredClone($state.snapshot(live)) : withCleanupService(draft, preset.connection);
+    adopt(id === savedService ? structuredClone($state.snapshot(live)) : withCleanupService(draft, recentConnection(id, live, services) ?? preset.connection));
     keyInput = "";
     error = null;
     result = null;
@@ -208,7 +224,7 @@
       const credentialSaved = persist && (cleanupSaveNeedsTest(config, keySaved, wasEnabled) || switching);
       if (persist) {
         const saved = await saveConfig((c) => { c.cleanup = withLiveStyles(config, c.cleanup); });
-        if (!disposed) draft = structuredClone(saved.cleanup);
+        if (!disposed) adopt(structuredClone(saved.cleanup));
       }
       if (disposed || !app.config) return;
       if (!saveSettings || credentialSaved) {
@@ -223,7 +239,7 @@
               c.cleanup.enabled = cleanupEnabledAfterTest(c.cleanup.enabled, credentialSaved, outcome);
             }
           });
-          if (!disposed) draft = structuredClone(saved.cleanup);
+          if (!disposed) adopt(structuredClone(saved.cleanup));
         }
         if (!disposed && answer && sameCleanupConnection(draft, tested)) {
           result = answer;
@@ -237,7 +253,7 @@
 </script>
 
 <div bind:this={root}>
-<ServiceCard icon="wand" title={t("cleanup.title")} description={t("services.ai_body")}>
+<ServiceCard icon="wand" title={t("cleanup.title")}>
   {#snippet aside()}
     <Switch label={t("services.enabled")} ariaLabel={`${t("services.enabled")}: ${t("cleanup.title")}`} info={t("cleanup.privacy")}
       checked={view.enabled} disabled={!loaded || toggleBusy || busy} onchange={(on) => void setEnabled(on)} />
@@ -249,7 +265,7 @@
   <form class="stack" aria-busy={busy} onsubmit={(e) => { e.preventDefault(); if (dirty) void save(); }}>
     {#if needsSetup}<Banner tone="info">{t("services.need_key_first")}</Banner>{/if}
     <ChoiceTiles dense legend={t("cleanup.preset")} options={tiles} value={selected} disabled={busy} onchange={choose} />
-    <div><Button disabled={busy} aria-haspopup="dialog" onclick={() => servicesOpen = true}><Icon name="search" size={14} />{t("services.all", { count: services.filter((s) => !["local", "custom"].includes(s.id)).length })}</Button></div>
+    <div><Button disabled={busy} aria-haspopup="dialog" onclick={() => servicesOpen = true}><Icon name="search" />{t("services.all", { count: services.filter((s) => !["local", "custom"].includes(s.id)).length })}</Button></div>
     <fieldset class="stack" disabled={busy}>
       {#if showConnection}
         <Field label={t("profiles.base_url")} error={hasBlank(draft.base_url) ? t("services.fill_address") : null}>
@@ -335,17 +351,17 @@
   .model { display: flex; align-items: center; gap: var(--space-2); }
   .model input { flex: 1; min-width: 0; }
   h3 { font-size: var(--text-md); font-weight: 600; }
-  summary { min-height: 24px; cursor: pointer; font-weight: 600; }
+  summary { font-weight: 600; }
   .more-body { margin-top: var(--space-3); }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); align-items: start; }
   .style { display: flex; flex-direction: column; gap: var(--space-2); }
   .style-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
   .note { font-size: var(--text-sm); }
-  .result { padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--border); }
+  .result { padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--control); }
   .connected { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--success); }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-4); margin: var(--space-2) 0 0; }
   dt { color: var(--text-muted); font-size: var(--text-sm); }
   dd { margin: 0; user-select: text; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
   .actions p { flex: 1 1 0; }
 </style>

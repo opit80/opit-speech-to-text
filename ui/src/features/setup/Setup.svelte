@@ -23,18 +23,21 @@
     canNext?: boolean;
     form: string;
     onsavingchange?: (saving: boolean) => void;
+    /** Goes back to the step where the service and its key are set. */
+    onservice?: () => void;
   }
 
   /** `info` is shown in a tooltip on the step heading. */
   const STEPS: { title: MessageKey; info?: MessageKey; component: Component<StepProps, object, "canNext"> }[] = [
-    { title: "setup.language.title", info: "setup.language.body", component: StepLanguage },
+    { title: "setup.language.title", component: StepLanguage },
     { title: "setup.provider.title", info: "setup.provider.body", component: StepProvider },
     { title: "setup.mic.title", component: StepMicrophone },
     { title: "setup.shortcut.title", component: StepShortcut },
-    { title: "setup.rules.title", info: "setup.rules.body", component: StepRules },
-    { title: "setup.try.title", info: "setup.try.here_note", component: StepTry },
+    { title: "setup.rules.title", component: StepRules },
+    { title: "setup.try.title", component: StepTry },
   ];
   const LAST = STEPS.length - 1;
+  const SERVICE = STEPS.findIndex((item) => item.component === StepProvider);
   const FORM = "setup-step-form";
 
   let step = $state(0);
@@ -91,24 +94,18 @@
 </script>
 
 <main class="setup">
-  <header class="stack">
-    <p class="brand">{t("app.name")}</p>
-    <h1>{t("setup.title")}</h1>
-  </header>
+  <h1>{t("setup.title")}</h1>
 
-  <div class="progress">
-    <p class="muted">{t("setup.step_of", { n: step + 1, total: STEPS.length })}</p>
     <ol class="steps">
       {#each STEPS as item, i (item.title)}
         <li aria-current={i === step ? "step" : undefined} class:done={i < step}>{t(item.title)}</li>
       {/each}
     </ol>
-  </div>
 
   <section class="card stack step" aria-labelledby="setup-step-title" style:--direction={direction}>
     <h2 tabindex="-1" bind:this={heading}>{#key step}<span class="step-title"><InfoTip text={stepInfo ? t(stepInfo) : undefined}><span id="setup-step-title">{t(STEPS[step].title)}</span></InfoTip></span>{/key}</h2>
     <Current onnext={advanceFrom(step)} bind:canNext form={FORM}
-      onsavingchange={(saving) => { providerSaving = saving; }} />
+      onsavingchange={(saving) => { providerSaving = saving; }} onservice={() => void go(SERVICE)} />
   </section>
 
   {#if finishError}<Banner tone="error">{finishError}</Banner>{/if}
@@ -130,10 +127,8 @@
 </main>
 
 <style>
-  .setup { display: flex; flex-direction: column; gap: var(--space-5); max-width: var(--content); min-height: 100vh; margin: 0 auto; padding: var(--space-6) var(--space-5); }
+  .setup { display: flex; flex-direction: column; gap: var(--space-5); width: 100%; max-width: var(--content); min-height: 100vh; margin: 0 auto; padding: var(--space-6) var(--space-5) 0; }
   .setup { animation: rise-in var(--motion-slow) var(--ease-out); }
-  .brand { color: var(--text-muted); font-weight: 600; }
-  .progress { display: flex; flex-direction: column; gap: var(--space-2); }
   .steps { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; color: var(--text-muted); }
   .steps li { transition: color var(--motion) var(--ease-out); }
   .steps li.done { color: var(--text); }
@@ -143,16 +138,18 @@
   .step-title { display: inline-block; }
   .step-title, .step > :global(:not(h2)) { animation: step-in var(--motion-slow) var(--ease-out); }
   @keyframes step-in { from { opacity: 0; transform: translateX(calc(var(--direction) * 16px)); } }
-  h2:focus { outline: none; }
-  h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-top: auto; }
+  /* Next stays in view when a step is taller than the window. */
+  footer { position: sticky; bottom: 0; z-index: 1; padding: var(--space-3) 0 var(--space-5); background: var(--bg); }
+  :global(html:has(.setup)) { scroll-padding-bottom: 80px; }
 
   /* Radio cards shared by the steps. */
   .setup :global(.choices) { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
-  .setup :global(.choice) { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion) var(--ease-out), box-shadow var(--motion) var(--ease-out); }
-  .setup :global(.choice:hover) { background: var(--surface-2); }
-  .setup :global(.choice:has(input:checked)) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-  .setup :global(.choice input) { min-height: 0; margin: 3px 0 0; accent-color: var(--accent); }
+  .setup :global(.choices.pairs) { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .setup :global(.choice) { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--control); cursor: pointer; transition: background-color var(--motion) var(--ease-out); }
+  .setup :global(.choice:hover) { background: var(--control-hover); }
+  .setup :global(.choice:has(input:checked)) { background: var(--selected); }
+  .setup :global(.choice input) { min-height: 0; margin: 0; accent-color: var(--accent); }
   .setup :global(.choice-text) { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
   .setup :global(.choice-title) { font-size: var(--text-lg); font-weight: 600; }
   .setup :global(fieldset:disabled .choice) { opacity: 0.6; cursor: default; }

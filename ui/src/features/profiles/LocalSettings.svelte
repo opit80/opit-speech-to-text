@@ -109,10 +109,9 @@
         </Field>
         <Switch label={t("local.preload")} checked={config.preload} onchange={(value) => void update("preload", value)} />
         <Field label={t("local.folder")} info={t("local.folder_hint")}>
-          {#snippet children(id, describedBy)}<input {id} aria-describedby={describedBy} type="text" bind:value={folder} spellcheck="false" />{/snippet}
+          {#snippet children(id, describedBy)}<input {id} aria-describedby={describedBy} type="text" bind:value={folder} placeholder={snapshot?.folder} spellcheck="false" />{/snippet}
         </Field>
         <Button disabled={busy || !!snapshot?.progress} onclick={() => void update("models_folder", folder.trim() || null)}>{t("local.save_folder")}</Button>
-        {#if snapshot}<p class="muted path">{snapshot.folder}</p>{/if}
       </div>
     </details>
   {/if}
@@ -121,7 +120,6 @@
 <style>
   progress { width: 100%; }
   .advanced { padding-top: var(--space-3); }
-  .path { overflow-wrap: anywhere; }
-  summary { cursor: pointer; }
+  summary { font-weight: 600; }
   input { width: 100%; }
 </style>

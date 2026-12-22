@@ -9,14 +9,17 @@
   import Button from "../../../lib/components/Button.svelte";
   import Icon from "../../../lib/components/Icon.svelte";
   import StatusBadge from "../../dictation/StatusBadge.svelte";
+  import { activeKey } from "../../profiles/active-key.svelte";
 
   interface Props {
     onnext: () => void;
     /** On this last step: whether a dictation has worked (the frame shows "Finish" instead of "Finish without trying"). */
     canNext?: boolean;
     form: string;
+    onservice?: () => void;
   }
-  let { onnext, canNext = $bindable(false), form }: Props = $props();
+  let { onnext, canNext = $bindable(false), form, onservice }: Props = $props();
+  const key = activeKey();
 
   let result = $state<Dictation | null>(null);
   let resultError = $state<string | null>(null);
@@ -106,6 +109,11 @@
   }
 </script>
 
+{#if key.missing}
+  <Banner tone="warning">{t("setup.try.no_key")}
+    {#snippet action()}<Button onclick={() => onservice?.()}>{t("home.add_key")}</Button>{/snippet}
+  </Banner>
+{:else}
 {#if app.config}
   <p>{t("setup.try.body", { combo: formatCombo(app.config.hotkey.keys, app.lang, app.capabilities?.platform) })}</p>
   {#if !app.config.hotkey.enabled}<p class="muted">{t("home.shortcut_off")}</p>{/if}
@@ -122,6 +130,7 @@
     {:else}<Icon name="mic" />{t("setup.try.here")}{/if}
   </Button>
 </div>
+{/if}
 
 {#if actionError}<Banner tone="error">{actionError}</Banner>{/if}
 {#if app.status.state === "error"}
@@ -145,7 +154,7 @@
 <form id={form} onsubmit={submit}></form>
 
 <style>
-  .result { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+  .result { padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--control); }
   .worked { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--success); font-weight: 600; }
   .transcript { overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>

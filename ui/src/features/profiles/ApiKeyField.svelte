@@ -44,7 +44,7 @@
     {#snippet children(id, describedBy)}
       <div class="line">
         {#if locked}
-          <span class="stored"><Icon name="check" size={14} /><input {id} type="text" readonly value={t("services.key_saved")} aria-describedby={describedBy} /></span>
+          <span class="stored"><Icon name="check" size={16} /><input {id} type="text" readonly value={t("services.key_saved")} aria-describedby={describedBy} /></span>
           <Button onclick={() => void replace(true)}>{t("services.key_change")}</Button>
           {#if onremove}<Button variant="ghost" aria-label={t("profiles.remove_key")} title={t("profiles.remove_key")} onclick={onremove}><Icon name="trash" /></Button>{/if}
         {:else}
@@ -68,7 +68,7 @@
   .line > input { flex: 1; min-width: 0; }
   .stored { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; color: var(--success); }
   .stored > :global(svg) { position: absolute; left: var(--space-3); }
-  .stored input { width: 100%; padding-left: 34px; border-color: var(--border); background: var(--surface-2); color: var(--text-muted); }
+  .stored input { width: 100%; padding-left: 36px; color: var(--text-muted); }
   .get-key { display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); }
   .get-key p { user-select: text; overflow-wrap: anywhere; }
 </style>

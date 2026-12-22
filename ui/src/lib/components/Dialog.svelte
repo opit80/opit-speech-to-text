@@ -33,8 +33,8 @@
 </dialog>
 
 <style>
-  dialog { width: min(520px, calc(100% - var(--space-6))); max-height: calc(100% - var(--space-6)); padding: var(--space-5); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-  dialog::backdrop { background: var(--text); opacity: 0.35; }
+  dialog { width: min(520px, calc(100% - var(--space-6))); max-height: calc(100% - var(--space-6)); padding: var(--space-5); background: var(--surface); color: var(--text); border: 1px solid var(--control-border); border-radius: var(--radius); box-shadow: var(--shadow); }
+  dialog::backdrop { background: var(--backdrop); }
   dialog[open] { animation: dialog-in var(--motion) var(--ease-out); }
   dialog[open]::backdrop { animation: fade-in var(--motion) var(--ease-out); }
   /* The exit is purely visual: close() has already returned focus and released the page. Engines

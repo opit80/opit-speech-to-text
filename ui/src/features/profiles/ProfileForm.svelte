@@ -25,6 +25,7 @@
   } from "./profiles";
   import type { Profile } from "../../lib/bridge/types";
   import { rise } from "../../lib/utils/motion";
+  import { trackUnsaved } from "../../lib/navigation/unsaved";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
@@ -85,7 +86,8 @@
   const keyNonce = profileKeyNonce();
   const problems = $derived(profileProblems(draft, all));
   const needsKey = $derived(draft.api_key_ref !== null);
-  const dirty = $derived(isNew || !!keyInput || canonical($state.snapshot(draft)) !== canonical($state.snapshot(original)));
+  const edited = $derived(!!keyInput || canonical($state.snapshot(draft)) !== canonical($state.snapshot(original)));
+  const dirty = $derived(isNew || edited);
   const usable = $derived(!needsKey || storedKey || !!keyInput);
   /** Known services need no address; it moves under "Advanced". Fixed, so fields never jump while typing. */
   const known = untrack(() => !isNew ? !!keyPage(profile) || profile.provider === "local_whisper" : !!profile.id);
@@ -157,6 +159,7 @@
   }
 
   $effect(() => () => { disposed = true; });
+  $effect(() => trackUnsaved(() => edited && !saveBusy));
 
   // Whether a key is stored under this profile's key name (none yet for an unsaved custom profile).
   $effect(() => {
@@ -297,7 +300,7 @@
     <summary>{t("settings.advanced")}{#if fallbackName}<span class="muted"> · {t("profiles.fallback_badge", { name: fallbackName })}</span>{/if}</summary>
     <div class="stack more-body">
       {#if known}{@render nameField()}{#if !local}{@render addressField()}{/if}{/if}
-      <Field label={t("profiles.fallback")} info={t("profiles.fallback_hint")} error={problemFor("fallback_self", "fallback_missing")}>
+      <Field label={t("profiles.fallback")} error={problemFor("fallback_self", "fallback_missing")}>
         {#snippet children(id, describedBy)}
           <select {id} aria-describedby={describedBy} aria-invalid={!!problemFor("fallback_self", "fallback_missing")}
             bind:value={() => draft.fallback_profile_id ?? "", (value) => { draft.fallback_profile_id = value || null; }}>
@@ -364,13 +367,13 @@
 <style>
   input, select { width: 100%; }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); align-items: start; }
-  summary { min-height: 24px; cursor: pointer; font-weight: 600; }
+  summary { font-weight: 600; }
   summary span { font-weight: 400; }
   .more-body { margin-top: var(--space-3); }
   .warning { display: flex; align-items: center; gap: var(--space-2); color: var(--warning); font-size: var(--text-sm); }
   .connected { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--success); }
   .failed { color: var(--danger); overflow-wrap: anywhere; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
   .result { flex: 1 1 0; min-width: 0; }
   .result:has(.failed) { flex-basis: 100%; }
 </style>

@@ -13,6 +13,7 @@ pub mod paster;
 pub(crate) mod process;
 pub mod secrets;
 pub mod sounds;
+mod spelling;
 pub mod uninstall;
 
 pub use super::microphone;

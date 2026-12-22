@@ -29,6 +29,6 @@
   .message { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .action { flex-shrink: 0; }
   .dismiss { display: inline-flex; padding: var(--space-1); border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
-  .dismiss:hover { background: var(--surface-2); }
+  .dismiss:hover { background: var(--control-hover); }
   .dismiss:active { transform: scale(0.9); }
 </style>

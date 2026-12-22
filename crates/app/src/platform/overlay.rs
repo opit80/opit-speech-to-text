@@ -84,6 +84,66 @@ pub(crate) fn recording_elapsed(timing: &RecordingTiming, now: Instant) -> Durat
     timing.elapsed + if timing.paused { Duration::ZERO } else { now.saturating_duration_since(timing.updated_at) }
 }
 
+const FADE_IN: Duration = Duration::from_millis(220);
+const FADE_OUT: Duration = Duration::from_millis(160);
+/// How far (96-dpi px) the panel travels from its screen edge while it appears.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const SLIDE: i32 = 20;
+
+/// How present the panel is, 0 (gone) to 1 (fully shown), while it appears or disappears. A new
+/// direction continues from the current value, so quick key presses never make the panel jump.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct Fade {
+    from: f32,
+    to: f32,
+    since: Instant,
+    length: Duration,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Fade {
+    pub fn hidden(now: Instant) -> Self {
+        Self { from: 0.0, to: 0.0, since: now, length: Duration::ZERO }
+    }
+
+    /// Heads for shown or hidden; without `animate` it is there at once. Repeating the current
+    /// direction changes nothing.
+    pub fn head(&mut self, shown: bool, animate: bool, now: Instant) {
+        let to = if shown { 1.0 } else { 0.0 };
+        if self.to == to && animate {
+            return;
+        }
+        let from = self.value(now);
+        let full = if shown { FADE_IN } else { FADE_OUT };
+        let length = if animate { full.mul_f32((to - from).abs()) } else { Duration::ZERO };
+        *self = Self { from, to, since: now, length };
+    }
+
+    pub fn value(&self, now: Instant) -> f32 {
+        if self.done(now) {
+            return self.to;
+        }
+        let left = 1.0 - now.saturating_duration_since(self.since).as_secs_f32() / self.length.as_secs_f32();
+        self.from + (self.to - self.from) * (1.0 - left.powi(3))
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) >= self.length
+    }
+}
+
+/// Offset of a partly shown panel: towards the screen edge it belongs to.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn slide_offset(position: OverlayPosition, distance: i32, shown: f32) -> (i32, i32) {
+    let away = (distance as f32 * (1.0 - shown)).round() as i32;
+    match position {
+        OverlayPosition::RightCenter => (away, 0),
+        OverlayPosition::LeftCenter => (-away, 0),
+        OverlayPosition::TopCenter => (0, -away),
+        OverlayPosition::BottomCenter => (0, away),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Waveform {
     session: Option<u64>,
@@ -178,6 +238,42 @@ pub(crate) fn fit_status(value: &str, width: i32, measure: impl Fn(&str) -> i32)
     lines.join("\n")
 }
 
+/// Fits the beginning of a longer text into at most `max_lines`; what does not fit ends in "…".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn fit_text(value: &str, width: i32, max_lines: usize, measure: impl Fn(&str) -> i32) -> Vec<String> {
+    // More than any panel holds, so a huge text is not measured to its end.
+    let value: String = value.chars().take(1_000).collect();
+    let mut lines: Vec<String> = Vec::new();
+    for word in value.split_whitespace() {
+        let candidate = lines.last().map(|last| format!("{last} {word}"));
+        match candidate {
+            Some(candidate) if measure(&candidate) <= width => *lines.last_mut().unwrap() = candidate,
+            Some(candidate) if lines.len() >= max_lines => {
+                *lines.last_mut().unwrap() = fit_line(&candidate, width, &measure);
+                break;
+            }
+            _ => lines.push(fit_line(word, width, &measure)),
+        }
+    }
+    lines
+}
+
+/// Byte ranges of the whole-word occurrences of `words` in a line, in no particular order.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn word_ranges(line: &str, words: &[String]) -> Vec<std::ops::Range<usize>> {
+    let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '…');
+    let mut ranges = Vec::new();
+    for word in words.iter().filter(|word| !word.is_empty()) {
+        for (start, _) in line.match_indices(word.as_str()) {
+            let end = start + word.len();
+            if !joins(line[..start].chars().next_back()) && !joins(line[end..].chars().next()) {
+                ranges.push(start..end);
+            }
+        }
+    }
+    ranges
+}
+
 /// Keep the most recent words visible using actual font metrics. Whole words are dropped first; only
 /// a last word that does not fit on its own is cut.
 pub(crate) fn fit_live(value: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
@@ -262,6 +358,46 @@ pub(crate) fn overlay_rect_sized(
 mod tests {
     use super::*;
     const WORK: RectI = RectI { left: 0, top: 0, right: 1920, bottom: 1040 };
+
+    #[test]
+    fn fade_reaches_its_end_and_turns_around_without_a_jump() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut fade = Fade::hidden(start);
+        assert!(fade.done(start) && fade.value(start) == 0.0);
+
+        fade.head(true, true, start);
+        let half = fade.value(at(60));
+        assert!(half > 0.0 && half < 1.0 && fade.value(at(120)) > half && !fade.done(at(60)));
+        // Asking again for the same direction does not restart it.
+        fade.head(true, true, at(60));
+        assert_eq!(fade.value(at(60)), half);
+
+        fade.head(false, true, at(60));
+        assert!((fade.value(at(60)) - half).abs() < 0.001);
+        assert!(fade.value(at(100)) < half);
+        assert!(fade.done(at(60 + 160)) && fade.value(at(60 + 160)) == 0.0);
+    }
+
+    #[test]
+    fn fade_without_animation_is_immediate() {
+        let now = Instant::now();
+        let mut fade = Fade::hidden(now);
+        fade.head(true, false, now);
+        assert!(fade.done(now) && fade.value(now) == 1.0);
+        fade.head(false, false, now);
+        assert!(fade.done(now) && fade.value(now) == 0.0);
+    }
+
+    #[test]
+    fn panel_slides_from_the_edge_it_belongs_to() {
+        assert_eq!(slide_offset(OverlayPosition::RightCenter, 20, 0.0), (20, 0));
+        assert_eq!(slide_offset(OverlayPosition::LeftCenter, 20, 0.5), (-10, 0));
+        assert_eq!(slide_offset(OverlayPosition::TopCenter, 20, 0.0), (0, -20));
+        assert_eq!(slide_offset(OverlayPosition::BottomCenter, 20, 1.0), (0, 0));
+        // Never beyond the edge of the screen.
+        const { assert!(SLIDE < MARGIN) };
+    }
 
     #[test]
     fn waveform_scrolls_pauses_and_resets_only_at_session_boundaries() {
@@ -382,6 +518,24 @@ mod tests {
         assert!(token.ends_with('ğ'));
         assert!(token.chars().count() <= 10);
         assert_eq!(fit_live("ğüş", 20, measure), "ğüş");
+    }
+
+    #[test]
+    fn pasted_text_starts_at_the_beginning_and_marks_a_cut() {
+        let measure = |s: &str| s.chars().count() as i32;
+        assert_eq!(fit_text("bir iki\n üç dört", 8, 4, measure), ["bir iki", "üç dört"]);
+        assert_eq!(fit_text("bir iki üç dört beş altı", 8, 2, measure), ["bir iki", "üç dört…"]);
+        assert_eq!(fit_text("https://ornek.com/uzun bak", 8, 3, measure), ["https:/…", "bak"]);
+        assert!(fit_text("  \n", 8, 3, measure).is_empty());
+        assert_eq!(fit_text(&"ğ".repeat(100_000), 8, 3, measure), ["ğğğğğğğ…"]);
+    }
+
+    #[test]
+    fn marks_cover_whole_words_only() {
+        let line = "otomati, otomatik ve kişaretleme otomati…";
+        let ranges = word_ranges(line, &["otomati".into(), "kişaretleme".into(), String::new()]);
+        assert_eq!(ranges.iter().map(|r| &line[r.clone()]).collect::<Vec<_>>(), ["otomati", "kişaretleme"]);
+        assert_eq!(ranges[0], 0..7);
     }
 
     #[test]

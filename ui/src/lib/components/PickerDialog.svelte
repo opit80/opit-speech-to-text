@@ -73,12 +73,11 @@
 
 <style>
   input { width: 100%; }
-  ul { height: min(420px, 50vh); margin: var(--space-3) 0 0; padding: 0; overflow-y: auto; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-  li + li { border-top: 1px solid var(--border); }
-  button { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 40px; padding: var(--space-2) var(--space-3); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out); }
-  button:hover { background: var(--surface-2); }
+  ul { height: min(420px, 50vh); margin: var(--space-3) 0 0; padding: 0; overflow-y: auto; list-style: none; }
+  button { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 40px; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out); }
+  button:hover { background: var(--control); }
   button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  button[aria-current="true"] { background: var(--info-bg); }
+  button[aria-current="true"] { background: var(--selected); }
   button[aria-current="true"] :global(svg) { color: var(--accent); }
   button[aria-disabled="true"] { cursor: default; background: transparent; }
   button[aria-disabled="true"] .label { color: var(--text-muted); font-weight: 400; }

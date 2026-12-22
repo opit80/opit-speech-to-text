@@ -4,8 +4,9 @@
   import { app, errorText, t } from "../../lib/state/app.svelte";
   import { onFileProgress } from "../../lib/bridge/events";
   import { acceptFileSnapshot, fileRunning, mergeFileEvent } from "./files";
+  import { navigate } from "../../lib/navigation/router.svelte";
+  import { activeKey } from "../profiles/active-key.svelte";
   import { transcriptionLanguages } from "../profiles/profiles";
-  import { formatClock } from "../../lib/utils/format";
   import { rise } from "../../lib/utils/motion";
   import type { FileOutputFormat, FileState } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -33,6 +34,7 @@
   let discardOpen = $state(false);
   type Replacement = "pick" | "start" | "discard";
   let pendingReplacement: { action: Replacement; revision: number } | null = null;
+  const key = activeKey();
   let disposed = false;
   let renderRequest = 0;
   const running = $derived(fileRunning(job.phase));
@@ -153,6 +155,11 @@
   <PageHeader title={t("files.title")} info={t("files.privacy")} />
   {#if error}<Banner tone="error">{error}</Banner>{/if}
   {#if job.error}<Banner tone="error">{errorText(job.error)}</Banner>{/if}
+  {#if key.missing}
+    <Banner tone="warning">{t("home.no_key")}
+      {#snippet action()}<Button onclick={() => navigate("settings", "service")}>{t("home.add_key")}</Button>{/snippet}
+    </Banner>
+  {/if}
   {#if notice}<Banner tone="info">{notice}</Banner>{/if}
   {#if loading}<p class="muted" role="status">{t("common.loading")}</p>
   {:else}
@@ -161,7 +168,7 @@
         <Icon name="files" size={20} /><span class="filename">{job.name}</span>
         <Button disabled={running} {busy} onclick={() => askReplacement("pick")}>{t("files.change")}</Button>
       {:else}
-        <Icon name="files" size={28} />
+        <Icon name="files" size={36} />
         <p>{t("files.empty")}</p>
         <Button variant="primary" disabled={running} {busy} onclick={() => askReplacement("pick")}>{t("files.pick")}</Button>
       {/if}
@@ -169,10 +176,9 @@
     {#if job.name}
     <fieldset class="card" in:rise disabled={running || busy}>
       <legend class="visually-hidden">{t("files.options")}</legend>
-      <Select label={t("files.language")} info={t("files.language_hint")} options={languages} bind:value={language} />
-      <Switch checked={cleanup} label={t("files.cleanup")} info={t("files.cleanup_hint")} onchange={(value) => cleanup = value} />
+      <Select label={t("files.language")} options={languages} bind:value={language} />
+      <Switch checked={cleanup} label={t("files.cleanup")} onchange={(value) => cleanup = value} />
       {#if canSpeakers}<Switch checked={speakers} label={t("files.speakers")} info={t("files.speakers_hint")} onchange={(value) => speakers = value} />{/if}
-      <p class="muted">{t("files.profile", { name: activeProfile?.name ?? t("files.profile_default") })}</p>
     </fieldset>
     {/if}
     {#if running}
@@ -182,13 +188,12 @@
         <Button disabled={job.phase === "cancelling"} {busy} onclick={cancel}>{t("common.cancel")}</Button>
       </section>
     {:else}
-      {#if job.name}<div><Button variant={job.result ? "secondary" : "primary"} disabled={!activeProfile} {busy} onclick={() => askReplacement("start")}>{t("files.start")}</Button></div>{/if}
+      {#if job.name}<div><Button variant={job.result ? "secondary" : "primary"} disabled={!activeProfile || key.missing} {busy} onclick={() => askReplacement("start")}>{t("files.start")}</Button></div>{/if}
       {#if job.phase === "cancelled"}<p role="status">{t("files.cancelled")}</p>{/if}
     {/if}
     {#if job.result}
       <section class="card result" in:rise aria-label={t("files.result")}>
         <h2>{t("files.result")}</h2>
-        <p class="muted">{t("files.duration", { duration: formatClock(job.result.duration_ms) })}</p>
         {#if !job.result.timestamps_available}<Banner tone="info">{t("files.no_timestamps")}</Banner>{/if}
         {#if job.result.cleanup_failed}<Banner tone="warning">{t("files.cleanup_failed")}</Banner>{/if}
         <Select label={t("files.format")} value={format} options={formats} onchange={(value) => format = value as FileOutputFormat} />

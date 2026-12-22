@@ -1,6 +1,6 @@
 // Typed wrappers for every Rust → UI event (crates/app/src/shell/events.rs).
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppConfig, DictationStatus, HotkeyState, MicTestEvent, UpdateState } from "./types";
+import type { AppConfig, DictationStatus, HotkeyState, MicTestEvent, RecordingProgress, UpdateState } from "./types";
 import type { FileEvent } from "./types";
 import type { LocalProgress } from "./types";
 
@@ -9,6 +9,8 @@ function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn
 }
 
 export const onStatus = (h: (s: DictationStatus) => void) => on("dictation-status", h);
+/** About 20 times a second while recording. */
+export const onRecordingProgress = (h: (p: RecordingProgress) => void) => on("recording-progress", h);
 export const onPlatformCapabilitiesChanged = (h: () => void) => on<null>("platform-capabilities-changed", () => h());
 export const onPendingResultsChanged = (h: () => void) => on<null>("pending-results-changed", () => h());
 export const onHistoryAdded = (h: (id: number) => void) => on("history-added", h);

@@ -6,6 +6,7 @@
   import type { MessageKey } from "../../lib/i18n";
   import { budgetLevel, hasInlineComments } from "./rules";
   import { createSerialQueue } from "../../lib/utils/serial";
+  import { trackUnsaved } from "../../lib/navigation/unsaved";
   import { toast } from "../../lib/state/toast.svelte";
   import { PROMPT_TOKEN_BUDGET, type BuiltPrompt, type RuleKind, type RulePack, type RulesPreview, type RuleWarning } from "../../lib/bridge/types";
   import { leave, rise } from "../../lib/utils/motion";
@@ -221,17 +222,29 @@
     }
   }
 
-  async function editTable(pack: RulePack) {
-    if (editorLocked || disposed) return;
+  /**
+   * Saves an edit made in the list. It finishes even when the page closes meanwhile: leaving a
+   * field and the page is often the same click.
+   */
+  async function editTable(pack: RulePack, quiet = false) {
+    if (editorLocked && !disposed) return;
     renderPending++;
     renderBusy = true;
     warnings = [];
     try {
       await enqueueRender(async () => {
-        if (disposed) return;
         editorError = null;
-        const rendered = await api.renderUserRules(pack, yamlText);
-        if (!disposed) yamlText = rendered;
+        yamlText = await api.renderUserRules(pack, yamlText);
+        // The saved rules changed elsewhere: only the user decides which version stays.
+        if (changedElsewhere || yamlText === savedText) return;
+        const submitted = yamlText;
+        const skipped = await api.saveUserRules(submitted);
+        savedText = submitted;
+        if (!quiet) toast(t("common.saved"));
+        if (disposed) return;
+        warnings = skipped;
+        previewRevision++;
+        await refreshBudget();
       });
     } catch (error) {
       if (!disposed) editorError = errorText(error);
@@ -284,6 +297,9 @@
     }
   }
 
+  // The YAML text has its own save button; the list only stays unsaved when a save failed.
+  $effect(() => trackUnsaved(() => dirty && !renderBusy && !saveBusy));
+
   $effect(() => {
     const text = tryText;
     const draft = dirty ? yamlText : null;
@@ -320,7 +336,7 @@
     {#if editorBusy && !editorLoaded}<p class="muted" role="status">{t("common.loading")}</p>{/if}
     {#if tab === "table" && tablePack}
       {#if hasInlineComments(yamlText)}<Banner tone="info">{t("rules.inline_comments")}</Banner>{/if}
-      <fieldset in:rise disabled={editorLocked}><legend class="visually-hidden">{t("rules.editor")}</legend><RulesTable pack={tablePack} onchange={(pack) => void editTable(pack)} /></fieldset>
+      <fieldset in:rise disabled={editorLocked}><legend class="visually-hidden">{t("rules.editor")}</legend><RulesTable pack={tablePack} onchange={(pack, quiet) => void editTable(pack, quiet)} /></fieldset>
       {#if editorError}<Banner tone="error">{editorError}</Banner>{/if}
     {:else if editorLoaded || editorError}
       <section class="card stack" id="rules-yaml" in:rise>
@@ -345,7 +361,7 @@
       <summary>{t("settings.advanced")}</summary>
       <div class="advanced-body">
       <section class="stack">
-        <Switch label={t("rules.numbers")} info={t("rules.numbers_hint")} checked={numbersView.checked}
+        <Switch label={t("rules.numbers")} checked={numbersView.checked}
           disabled={configBusy || !app.config} onchange={(checked) => void setNumbers(checked)} />
         {#if numbersError}<Banner tone="error">{numbersError}</Banner>{/if}
       </section>
@@ -397,7 +413,7 @@
       </div>
     </details>
 
-    {#if dirty || saveBusy}
+    {#if (dirty && !renderBusy) || saveBusy}
       <div class="save-bar" role="status" in:rise out:leave>
         <span>{t("rules.unsaved")}</span>
         <Button disabled={editorLocked || renderBusy} onclick={() => void revert()}>{t("rules.revert")}</Button>
@@ -408,7 +424,7 @@
 </div>
 
 <style>
-  summary { min-height: 24px; cursor: pointer; font-weight: 600; }
+  summary { font-weight: 600; }
   .advanced-body { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-4); }
   .advanced-body > section + section { border-top: 1px solid var(--border); padding-top: var(--space-4); }
   .save-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }

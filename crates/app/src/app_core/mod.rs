@@ -118,6 +118,7 @@ impl AppCore {
         };
         Some(OverlayView {
             live_text: None,
+            pasted: None,
             tone: Tone::Warning,
             text: text.into(),
             detail: String::new(),

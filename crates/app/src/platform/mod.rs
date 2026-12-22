@@ -261,9 +261,20 @@ impl RecordingTiming {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct PastedText {
+    pub text: String,
+    /// ISO 639-1; decides which words count as misspelled.
+    pub language: String,
+    /// The user's dictionary, never marked as misspelled.
+    pub terms: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct OverlayView {
     /// Private live preview; the native view fits its tail into two lines.
     pub live_text: Option<String>,
+    /// The text that was just pasted, shown below the status. Private, like the live preview.
+    pub pasted: Option<PastedText>,
     pub tone: Tone,
     pub text: String,
     /// Secondary information, such as the active style; may be empty.

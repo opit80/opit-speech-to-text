@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
+  import { toast } from "../../lib/state/toast.svelte";
   import { t } from "../../lib/state/app.svelte";
   import { ruleCorrections } from "./rules";
   import type { Replacement, RulePack } from "../../lib/bridge/types";
@@ -9,7 +10,8 @@
   import Icon from "../../lib/components/Icon.svelte";
   import InfoTip from "../../lib/components/InfoTip.svelte";
 
-  interface Props { pack: RulePack; onchange: (pack: RulePack) => void; }
+  /** `quiet`: the change already has its own message. */
+  interface Props { pack: RulePack; onchange: (pack: RulePack, quiet?: boolean) => void; }
   interface Variant { id: number; text: string; }
   interface Correction { id: number; canonical: string; variants: Variant[]; }
   let { pack, onchange }: Props = $props();
@@ -35,7 +37,27 @@
     hallucinations = (pack.hallucinations ?? []).map((text) => ({ id: nextId++, text }));
   });
 
-  function changed() {
+  // A field holds input that has not been reported yet (its change event comes when it loses focus).
+  let typing = false;
+  let dismissUndo: (() => void) | null = null;
+
+  onDestroy(() => {
+    // Leaving with the keyboard or the mouse's back button takes the field away without that event.
+    if (typing) { addTerm(); if (typing) changed(); }
+    dismissUndo?.();
+  });
+
+  /** Reports a removal that can be taken back for a few seconds. Rows without a name were never saved. */
+  function removed(name: string, restore: () => void) {
+    report(!!name);
+    dismissUndo?.();
+    dismissUndo = name ? toast(t("rules.removed", { name }), "info", { label: t("common.undo"), run: () => { restore(); report(true); } }) : null;
+  }
+
+  const changed = () => report();
+
+  function report(quiet = false) {
+    typing = false;
     const next: RulePack = { schema: pack.schema, id: pack.id, name: pack.name, language: pack.language };
     const cleanTerms = terms.map((row) => row.text.trim()).filter(Boolean);
     const cleanPhrases = hallucinations.map((row) => row.text.trim()).filter(Boolean);
@@ -47,7 +69,7 @@
     if (cleanCorrections) next.corrections = cleanCorrections;
     if (cleanReplacements.length) next.replacements = cleanReplacements;
     if (cleanPhrases.length) next.hallucinations = cleanPhrases;
-    onchange(next);
+    onchange(next, quiet);
   }
 
   /** Also runs when the field loses focus, so a typed word is never left out of a save. */
@@ -60,8 +82,9 @@
   }
 
   async function removeTerm(id: number) {
-    terms = terms.filter((item) => item.id !== id);
-    changed();
+    const index = terms.findIndex((item) => item.id === id);
+    const [row] = terms.splice(index, 1);
+    removed(row.text.trim(), () => terms.splice(index, 0, row));
     await tick();
     termInput?.focus();
   }
@@ -72,6 +95,24 @@
     openCorrection = id;
     await tick();
     table?.querySelector<HTMLInputElement>(`#correction-${id} input`)?.focus();
+  }
+
+  function removeCorrection(id: number) {
+    const index = corrections.findIndex((item) => item.id === id);
+    const [row] = corrections.splice(index, 1);
+    removed(row.canonical.trim(), () => corrections.splice(index, 0, row));
+  }
+
+  function removeReplacement(id: number) {
+    const index = replacements.findIndex((item) => item.id === id);
+    const [row] = replacements.splice(index, 1);
+    removed(row.from.trim(), () => replacements.splice(index, 0, row));
+  }
+
+  function removePhrase(id: number) {
+    const index = hallucinations.findIndex((item) => item.id === id);
+    const [row] = hallucinations.splice(index, 1);
+    removed(row.text.trim(), () => hallucinations.splice(index, 0, row));
   }
 
   async function addVariant(row: Correction) {
@@ -105,14 +146,14 @@
   }
 </script>
 
-<div class="table-sections" bind:this={table}>
+<div class="table-sections" bind:this={table} oninput={() => { typing = true; }}>
   <section class="card stack" aria-labelledby="rules-terms">
     <h2 id="rules-terms">{t("rules.words")}</h2>
     {#if terms.length}
       <ul class="chips">
         {#each terms as row (row.id)}
           <li class="chip" in:rise out:leave animate:shift><span>{row.text}</span>
-            <button type="button" aria-label={t("rules.remove_term", { term: row.text })} title={t("common.remove")} onclick={() => void removeTerm(row.id)}><Icon name="x" size={12} /></button>
+            <button type="button" aria-label={t("rules.remove_term", { term: row.text })} title={t("common.remove")} onclick={() => void removeTerm(row.id)}><Icon name="x" size={14} /></button>
           </li>
         {/each}
       </ul>
@@ -135,9 +176,9 @@
           <div class="correction-line">
             <span class="pair"><span class="muted">{row.variants.map((v) => v.text.trim()).filter(Boolean).join(", ") || "…"}</span> → <strong>{row.canonical || "…"}</strong></span>
             <Button variant="ghost" aria-expanded={open} aria-label={t(open ? "rules.close_named" : "rules.edit_named", { name: row.canonical || "…" })}
-              onclick={() => { openCorrection = open ? null : row.id; }}>{t(open ? "common.close" : "common.edit")}</Button>
+              title={t(open ? "common.close" : "common.edit")} onclick={() => { openCorrection = open ? null : row.id; }}><Icon name={open ? "up" : "pencil"} /></Button>
             <Button variant="ghost" title={t("rules.remove_correction")} aria-label={t("rules.remove_named", { name: row.canonical || "…" })}
-              onclick={() => { corrections = corrections.filter((item) => item.id !== row.id); changed(); }}><Icon name="trash" /></Button>
+              onclick={() => removeCorrection(row.id)}><Icon name="trash" /></Button>
           </div>
           {#if open}
             <div id={`correction-${row.id}`} class="correction-editor stack" in:rise role="group" aria-label={row.canonical || t("rules.corrections")}>
@@ -183,7 +224,7 @@
           <div class="row order-actions">
             <Button variant="ghost" disabled={index === 0} onclick={() => move(index, -1)}>{t("rules.move_up")}</Button>
             <Button variant="ghost" disabled={index === replacements.length - 1} onclick={() => move(index, 1)}>{t("rules.move_down")}</Button>
-            <Button variant="ghost" onclick={() => { replacements = replacements.filter((item) => item.id !== row.id); changed(); }}>{t("common.remove")}</Button>
+            <Button variant="ghost" onclick={() => removeReplacement(row.id)}>{t("common.remove")}</Button>
           </div>
         </div>
       </div>
@@ -198,7 +239,7 @@
         <Field label={t("rules.hallucinations")}>
           {#snippet children(id)}<input {id} type="text" bind:value={row.text} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
         </Field>
-        <Button variant="ghost" onclick={() => { hallucinations = hallucinations.filter((item) => item.id !== row.id); changed(); }}>{t("common.remove")}</Button>
+        <Button variant="ghost" onclick={() => removePhrase(row.id)}>{t("common.remove")}</Button>
       </div>
     {/each}
     <div><Button onclick={() => { hallucinations.push({ id: nextId++, text: "" }); changed(); }}>{t("rules.add_phrase")}</Button></div>
@@ -210,10 +251,10 @@
 <style>
   .table-sections { display: flex; flex-direction: column; gap: var(--space-4); }
   .more { display: flex; flex-direction: column; gap: var(--space-5); margin-top: var(--space-4); }
-  summary { min-height: 24px; cursor: pointer; font-weight: 600; }
+  summary { font-weight: 600; }
   ul { list-style: none; margin: 0; padding: 0; }
   .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-  .chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding-left: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+  .chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding-left: var(--space-3); border-radius: var(--radius-sm); background: var(--control); }
   .chip span { min-width: 0; overflow-wrap: anywhere; }
   .chip button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: color var(--motion-fast) var(--ease-out); }
   .chip button:hover { color: var(--danger); }

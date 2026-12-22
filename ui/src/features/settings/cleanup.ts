@@ -1,4 +1,4 @@
-import type { CatalogService, CleanupConfig, CleanupPreset } from "../../lib/bridge/types";
+import type { CatalogService, CleanupConfig, CleanupConnection, CleanupPreset } from "../../lib/bridge/types";
 
 /** An address from the catalogue still has a `{NAME}` part, or did before it was filled in. */
 export const hasBlank = (baseUrl: string) => /[{}]/.test(baseUrl);
@@ -57,7 +57,7 @@ export function cleanupServices(presets: CleanupPreset[], catalog: CatalogServic
 const address = (baseUrl: string) => baseUrl.trim().replace(/\/+$/, "");
 
 /** The service a connection belongs to. The model is free; its key tells apart services that share an address. */
-export function cleanupService(config: CleanupConfig, services: CleanupService[]): string {
+export function cleanupService(config: Pick<CleanupConfig, "base_url" | "model" | "api_key_ref">, services: CleanupService[]): string {
   const url = address(config.base_url);
   const same = services.filter((s) => s.id !== "custom" && url && address(s.connection.base_url) === url);
   const match = same.find((s) => s.connection.api_key_ref === config.api_key_ref)
@@ -71,7 +71,7 @@ export function cleanupService(config: CleanupConfig, services: CleanupService[]
 /**
  * The connection form owns only the shared connection fields; styles, the active style and the
  * legacy prompt always come from the live config, so saving or testing the form never reverts a
- * style edit made since the form was opened.
+ * style edit made since the form was opened. A service that is left is remembered with its model.
  */
 export function withLiveStyles(connection: CleanupConfig, live: CleanupConfig): CleanupConfig {
   return {
@@ -79,7 +79,36 @@ export function withLiveStyles(connection: CleanupConfig, live: CleanupConfig): 
     prompt_override: live.prompt_override,
     active_style_id: live.active_style_id,
     styles: structuredClone(live.styles),
+    recent: remember(connection, live),
   };
+}
+
+const sameService = (a: Pick<CleanupConnection, "base_url" | "api_key_ref">, b: typeof a) =>
+  address(a.base_url) === address(b.base_url) && a.api_key_ref === b.api_key_ref;
+
+function remember(next: CleanupConfig, live: CleanupConfig): CleanupConnection[] {
+  const recent = structuredClone(live.recent);
+  if (sameService(next, live) || !live.base_url.trim() || !live.model.trim()) return recent;
+  const { base_url, model, api_key_ref, reasoning_effort } = live;
+  return [{ base_url, model, api_key_ref, reasoning_effort }, ...recent.filter((c) => !sameService(c, live))].slice(0, 12);
+}
+
+/** The connection a service had when it was last used. */
+export function recentConnection(id: string, live: CleanupConfig, services: CleanupService[]): CleanupConnection | undefined {
+  return live.recent.find((connection) => cleanupService(connection, services) === id);
+}
+
+/** The services that work without further setup, in their fixed order; the one in use is always listed. */
+export function readyServices(live: CleanupConfig, services: CleanupService[], stored: (ref: string) => boolean): CleanupService[] {
+  const current = cleanupService(live, services);
+  return services.filter((service) => {
+    if (service.id === current) return true;
+    const used = recentConnection(service.id, live, services);
+    // A server on this computer is only listed after it was used: nothing tells whether it runs.
+    if (!used && (!service.featured || service.connection.api_key_ref === null)) return false;
+    const connection = { ...live, ...(used ?? service.connection) };
+    return cleanupValid(connection) && (connection.api_key_ref === null || stored(connection.api_key_ref));
+  });
 }
 
 /** Hosted services need only a key and a model; other addresses must remain editable. */
@@ -90,8 +119,11 @@ export function cleanupShowsConnection(config: CleanupConfig, services: CleanupS
 }
 
 /** Picking a service changes its identity, preserving hidden tuning and style values. */
-export function withCleanupService(saved: CleanupConfig, preset: CleanupService["connection"]): CleanupConfig {
-  return { ...saved, base_url: preset.base_url, model: preset.model, api_key_ref: preset.api_key_ref };
+export function withCleanupService(saved: CleanupConfig, preset: CleanupService["connection"] | CleanupConnection): CleanupConfig {
+  return {
+    ...saved, base_url: preset.base_url, model: preset.model, api_key_ref: preset.api_key_ref,
+    reasoning_effort: "reasoning_effort" in preset ? preset.reasoning_effort : saved.reasoning_effort,
+  };
 }
 
 /** Saving a key or key-free connection authorizes verification; turning cleanup off does not. */

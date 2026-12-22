@@ -233,10 +233,15 @@ fn draw(area: &gtk::DrawingArea, cr: &cairo::Context, state: &Panel) {
         text.pixel_size().0
     };
     let width = (w - PAD - text_left).max(0);
-    let fitted = view
-        .live_text
-        .as_ref()
-        .map_or_else(|| fit_status(&view.status_line(), width, measure), |live| fit_live(live, width, measure));
+    let fitted = match (&view.live_text, &view.pasted) {
+        (Some(live), _) => fit_live(live, width, measure),
+        (None, Some(pasted)) => {
+            let text =
+                pasted.text.chars().take(300).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("{}\n{}", fit_line(&view.status_line(), width, measure), fit_line(&text, width, measure))
+        }
+        (None, None) => fit_status(&view.status_line(), width, measure),
+    };
     // Draw each measured line on the same 22 px grid as the GDI panel.
     let _ = cr.save();
     cr.rectangle(f64::from(text_left), 10.0, f64::from(width), f64::from(ROW * 2));

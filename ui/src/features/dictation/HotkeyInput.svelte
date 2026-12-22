@@ -10,13 +10,12 @@
   import type { AppConfig, HotkeyTarget, LinuxShortcutState } from "../../lib/bridge/types";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
-  import InfoTip from "../../lib/components/InfoTip.svelte";
   import Select from "../../lib/components/Select.svelte";
 
   interface Props {
     keys: string[];
     label?: string;
-    /** Tooltip text on the label; the main shortcut's note by default. */
+    /** Tooltip text on the label. */
     info?: string;
     optional?: boolean;
     /** Label of the clear button of an optional shortcut; "Use tray only" by default. */
@@ -29,8 +28,10 @@
     autoCapture?: boolean;
     onerrorchange?: (error: string | null) => void;
     onchange: (keys: string[]) => void | Promise<void>;
+    /** The user gave up; the owner closes the editor (Windows only). */
+    oncancel?: () => void;
   }
-  let { keys, onchange, label, info, optional = false, clearLabel, target, config, autoCapture = false, onerrorchange }: Props = $props();
+  let { keys, onchange, label, info, optional = false, clearLabel, target, config, autoCapture = false, onerrorchange, oncancel }: Props = $props();
 
   async function validate(combo: string[]) {
     const problem = comboProblem(combo, app.capabilities?.platform);
@@ -133,6 +134,8 @@
   let chosenKey = $state("F13");
   let selectedKeys = $state<string[]>([]);
   const keyOptions = $derived(SELECTABLE_KEYS.map((key) => ({ value: key, label: formatCombo([key], app.lang, app.capabilities?.platform) })));
+  /** Nothing to go back to: the shortcut is already off, or already the default one. */
+  const atDefault = $derived(formatCombo(keys, app.lang) === formatCombo(optional ? [] : defaultKeys(app.capabilities?.platform), app.lang));
   let expiry: ReturnType<typeof setTimeout> | undefined;
   // Bumped whenever a capture ends, so a late validation result of that capture is ignored.
   let session = 0;
@@ -242,6 +245,11 @@
     });
   }
 
+  function cancel() {
+    stopCapture();
+    oncancel?.();
+  }
+
   async function finish(combo: string[]) {
     if (checking) return;
     const problem = comboProblem(combo, app.capabilities?.platform);
@@ -286,7 +294,7 @@
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      stopCapture();
+      cancel();
       return;
     }
     if (keyNameFromCode(event.code) === null) return;
@@ -390,23 +398,26 @@
     </Field>
   </div>
 {:else}
-<Field label={label ?? t("settings.shortcut")} info={info ?? t("settings.shortcut_note")} {error}>
+<Field label={label ?? t("settings.shortcut")} {info} {error}>
   {#snippet children(id, describedBy)}
     <div class="row">
       <input {id} bind:this={box} class="combo" class:capturing readonly
         value={capturing ? t("settings.press_keys") : formatCombo(keys, app.lang, app.capabilities?.platform)}
         aria-describedby={describedBy}
         onkeydown={keydown} onkeyup={keyup} onblur={stopCapture} />
-      <Button busy={starting || checking || saving} onclick={() => void startCapture()}>
-        {t("settings.change")}
-      </Button>
-      <Button variant="ghost" disabled={saving} onclick={reset}>{optional ? clearLabel ?? t("settings.pause_clear") : t("settings.reset_default")}</Button>
-      {#if capturing}<Button variant="ghost" onclick={stopCapture}>{t("settings.capture_cancel")}</Button>{/if}
+      {#if !capturing}
+        <Button busy={starting || checking || saving} onclick={() => void startCapture()}>{t("settings.change")}</Button>
+      {/if}
+      <!-- Keeps the focus in the field: losing it ends the capture and would move this button away. -->
+      {#if capturing || oncancel}<Button onpointerdown={(event) => event.preventDefault()} onclick={cancel}>{t("common.cancel")}</Button>{/if}
+      {#if !atDefault}
+        <Button variant="ghost" disabled={saving} onclick={reset}>{optional ? clearLabel ?? t("settings.pause_clear") : t("settings.reset_default")}</Button>
+      {/if}
     </div>
   {/snippet}
 </Field>
 <details>
-  <summary><InfoTip text={t("settings.shortcut_details")}>{t("settings.select_keys")}</InfoTip></summary>
+  <summary>{t("settings.select_keys")}</summary>
   <div class="picker"><Select label={t("settings.key_choice")} options={keyOptions} bind:value={chosenKey} disabled={saving || checking} /><Button disabled={saving || checking} onclick={() => { if (!selectedKeys.includes(chosenKey)) selectedKeys = [...selectedKeys, chosenKey]; }}>{t("settings.add_key")}</Button></div>
   <div class="picker">
     {#each selectedKeys as key (key)}<Button variant="ghost" disabled={saving || checking} aria-label={t("settings.remove_key", { key: formatCombo([key], app.lang, app.capabilities?.platform) })} onclick={() => { selectedKeys = selectedKeys.filter((item) => item !== key); }}>{formatCombo([key], app.lang, app.capabilities?.platform)} ×</Button>{/each}
@@ -423,7 +434,8 @@
   .command { width: 100%; font-family: var(--font-mono); }
   .registry-status { min-width: 0; overflow-wrap: anywhere; }
   .error { color: var(--danger); }
-  .combo.capturing { border-color: var(--accent); font-weight: 400; color: var(--text-muted); }
-  summary { cursor: pointer; color: var(--accent); font-size: var(--text-sm); }
+  .combo.capturing { background-color: var(--selected); font-weight: 400; }
+  summary { color: var(--text-muted); font-size: var(--text-sm); }
+  summary:hover { color: var(--text); }
   .picker { display: flex; align-items: flex-end; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
 </style>

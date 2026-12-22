@@ -6,11 +6,12 @@
   import { api } from "../../lib/bridge/api";
   import { app, errorText, loadStyleDefaults, t } from "../../lib/state/app.svelte";
   import { onHistoryAdded, onHistoryUpdated } from "../../lib/bridge/events";
-  import { formatClock, formatDay, formatSeconds, formatTime } from "../../lib/utils/format";
+  import { formatDay, formatTime } from "../../lib/utils/format";
   import { reveal, rise } from "../../lib/utils/motion";
   import { expandToWords } from "./selection";
   import { groupByDay, HISTORY_PAGE, refreshHistory, refreshWindow, sameList } from "./history";
   import { canEditRow, canLearnFrom, editIssue, editorRows, type EditIssue } from "./learning";
+  import { trackUnsaved } from "../../lib/navigation/unsaved";
   import type { MessageKey } from "../../lib/i18n";
   import { toast } from "../../lib/state/toast.svelte";
   import type { Dictation, TermChange } from "../../lib/bridge/types";
@@ -26,6 +27,8 @@
   let openId = $state<number | null>(null);
   let rawIds = $state<number[]>([]);
   let query = $state("");
+  // The search the shown rows belong to; null until the first list has arrived.
+  let shownQuery = $state<string | null>(null);
   let rows = $state<Dictation[]>([]);
   let listBusy = $state(true);
   let listError = $state<string | null>(null);
@@ -92,10 +95,16 @@
       const page = snapshot?.rows ?? (search ? await api.historySearch(search, 100) : await api.historyRecent(HISTORY_PAGE, null));
       if (disposed || epoch !== generation || request !== listRequest) return;
       hasMore = snapshot?.hasMore ?? (!search && page.length === HISTORY_PAGE);
-      rows = page;
+      // An open edit stays on screen even when the row does not match the search.
+      const edited = rows.find((row) => row.id === editingId && !page.some((item) => item.id === row.id));
+      rows = edited ? merge(page, [edited]) : page;
+      shownQuery = search;
       if (audioId !== null && !rows.some(row => row.id === audioId)) stopAudio();
     } catch (error) {
-      if (!disposed && epoch === generation && request === listRequest) listError = errorText(error);
+      if (disposed || epoch !== generation || request !== listRequest) return;
+      listError = errorText(error);
+      // Rows of an earlier search would look like the answer to this one.
+      if (search !== shownQuery) rows = rows.filter((row) => row.id === editingId);
     } finally {
       if (!disposed && epoch === generation && request === listRequest) listBusy = false;
     }
@@ -104,7 +113,7 @@
   $effect(() => {
     const search = query;
     const epoch = ++generation;
-    rows = [];
+    // The rows stay until the new ones arrive, so typing does not make the list blink.
     hasMore = false;
     moreBusy = false;
     moreError = null;
@@ -113,6 +122,8 @@
     const timer = setTimeout(() => void load(search, epoch, !search), 250);
     return () => clearTimeout(timer);
   });
+
+  $effect(() => trackUnsaved(() => editingId !== null && !editBusy && rows.some((row) => row.id === editingId && row.text !== editDraft)));
 
   // Localized names of built-in cleanup styles; rows show the stored name until they arrive.
   $effect(() => { loadStyleDefaults().catch(() => {}); });
@@ -360,8 +371,8 @@
 
 <div>
   <div class="stack">
-    <input type="search" bind:this={searchInput} bind:value={query} placeholder={t("history.search")} aria-label={t("history.search")}
-      disabled={mutationBusy} onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); query = ""; } }} />
+    <div class="search"><Icon name="search" /><input type="search" bind:this={searchInput} bind:value={query} placeholder={t("history.search")} aria-label={t("history.search")}
+      disabled={mutationBusy} onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); query = ""; } }} /></div>
     {#if app.config?.history.enabled === false}<Banner tone="info">{t("history.off")} <a href="#/settings/history">{t("common.open_settings")}</a></Banner>{/if}
     <section class="card stack" aria-label={t("history.title")} aria-busy={listBusy}>
       {#if listError}
@@ -374,8 +385,8 @@
       {#if liveError}<Banner tone="error">{liveError}</Banner>{/if}
       {#if audioError}<Banner tone="error">{audioError}</Banner>{/if}
       {#if mutationError && !deleteOpen}<Banner tone="error">{mutationError}</Banner>{/if}
-      {#if listBusy && !rows.length}<p class="muted" role="status">{t("common.loading")}</p>
-      {:else if !rows.length && !listError}<p class="muted">{query ? t("history.no_results", { query }) : t("home.empty")}</p>{/if}
+      {#if listBusy && shownQuery === null}<p class="muted" role="status">{t("common.loading")}</p>
+      {:else if !rows.length && !listError}<p class="muted">{shownQuery ? t("history.no_results", { query: shownQuery }) : t("home.empty")}</p>{/if}
       {#each days as day (day.key)}
       <section class="day" in:rise out:reveal={{ when: rows.length > 0 }} aria-labelledby={`day-${day.key}`}>
       <h2 id={`day-${day.key}`}>{formatDay(day.at, app.lang)}</h2>
@@ -414,7 +425,7 @@
             <div class="details" id={`row-${row.id}`} transition:reveal>
             {#if editingId === row.id}
             <form class="stack" in:rise onsubmit={(event) => { event.preventDefault(); void saveEdit(); }}>
-              <Field label={t("history.transcript")} info={t("history.edit_hint")} error={editError}>
+              <Field label={t("history.transcript")} error={editError}>
                 {#snippet children(id, describedBy)}
                   <textarea {id} bind:this={editInput} bind:value={editDraft} rows={editorRows(editDraft)} spellcheck="false"
                     readonly={editBusy} aria-invalid={!!editError} aria-describedby={describedBy}
@@ -456,23 +467,24 @@
                 </dl>
               </details>
             {/if}
-            <div class="metadata muted">
-              {#if !isVoiceMode(row.mode)}<CleanupMarker status={row.cleanup_status} model={row.cleanup_model} styleId={row.cleanup_style_id} />{/if}
-              {#if editedIds.includes(row.id)}<span class="edited">{t("history.edited")}</span>{/if}
-              {#if row.language}<span>{t("history.language", { language: row.language.toUpperCase() })}</span>{/if}
-              <span>{t("history.latency", { seconds: formatSeconds(row.latency_ms, app.lang) })}</span>
-              <span>{t("history.audio_length", { duration: formatClock(row.audio_ms) })}</span>
-            </div>
+            {#if editedIds.includes(row.id) || (row.cleanup_status === "failed" && !isVoiceMode(row.mode))}
+              <div class="metadata muted">
+                {#if row.cleanup_status === "failed" && !isVoiceMode(row.mode)}<CleanupMarker status={row.cleanup_status} model={row.cleanup_model} styleId={row.cleanup_style_id} />{/if}
+                {#if editedIds.includes(row.id)}<span>{t("history.edited")}</span>{/if}
+              </div>
+            {/if}
+            {#if editingId !== row.id}
             <div class="actions">
               {#if canEditRow(row)}<Button data-edit-row={row.id}
-                disabled={mutationBusy || editBusy || offer !== null || editingId === row.id} onclick={() => void startEdit(row)}><Icon name="pencil" />{t("common.edit")}</Button>{/if}
+                disabled={mutationBusy || editBusy || offer !== null} onclick={() => void startEdit(row)}><Icon name="pencil" />{t("common.edit")}</Button>{/if}
               {#if row.status !== "failed" && row.mode === "dictation"}<Button title={t("history.add_correction")}
-                disabled={mutationBusy || rawIds.includes(row.id) || editingId === row.id} onpointerdown={(event) => event.preventDefault()}
-                onclick={(event) => addCorrection(row, event.currentTarget)}><Icon name="rules" />{t("history.to_dictionary")}</Button>{/if}
+                disabled={mutationBusy || rawIds.includes(row.id)} onpointerdown={(event) => event.preventDefault()}
+                onclick={(event) => addCorrection(row, event.currentTarget)}><Icon name="book" />{t("history.to_dictionary")}</Button>{/if}
               {#if row.audio_path}<Button disabled={mutationBusy} onclick={() => void play(row)}><Icon name="play" />{t("history.play")}</Button>{/if}
               <Button disabled={mutationBusy}
                 onclick={() => { deleteTarget = row; mutationError = null; deleteOpen = true; }}><Icon name="trash" />{t("common.delete")}</Button>
             </div>
+            {/if}
             </div>
             {/if}
           </li>
@@ -503,14 +515,16 @@
 <LearningDialog bind:suggestions={offer} ondone={() => { if (offerRow !== null) void focusEditButton(offerRow); }} />
 
 <style>
-  input { width: 100%; }
+  .search { position: relative; display: flex; align-items: center; color: var(--text-muted); }
+  .search > :global(svg) { position: absolute; left: var(--space-3); pointer-events: none; }
+  .search input { width: 100%; min-height: 36px; padding-left: 38px; color: var(--text); }
   ul { list-style: none; margin: 0; padding: 0; }
   .day + .day { border-top: 1px solid var(--border); padding-top: var(--space-4); }
   h2 { font-size: var(--text-md); margin-bottom: var(--space-1); }
   li + li { border-top: 1px solid var(--border); }
   .summary { display: flex; align-items: center; gap: var(--space-1); }
   .toggle { display: flex; align-items: center; gap: var(--space-3); flex: 1; min-width: 0; min-height: 44px; padding: var(--space-1) 0; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; }
-  .toggle:hover .preview { color: var(--accent); }
+  .toggle:hover :global(svg) { color: var(--text); }
   .toggle:disabled { cursor: default; }
   .toggle :global(svg) { color: var(--text-muted); }
   time { flex-shrink: 0; color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -521,11 +535,11 @@
   textarea { width: 100%; resize: vertical; }
   .edit-actions { justify-content: flex-end; }
   .metadata { display: flex; column-gap: var(--space-3); flex-wrap: wrap; font-size: var(--text-sm); }
-  .edited { font-weight: 600; color: var(--text); }
   .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .raw-toggle :global(button) { min-height: 24px; padding: 0; color: var(--accent); font-size: var(--text-sm); }
   audio { position: sticky; bottom: 0; width: 100%; }
-  .original summary { cursor: pointer; color: var(--accent); font-size: var(--text-sm); width: fit-content; }
+  .original summary { color: var(--text-muted); font-size: var(--text-sm); }
+  .original summary:hover { color: var(--text); }
   .original dl { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-2) 0 0; padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-sm); }
   .original dt { font-size: var(--text-sm); font-weight: 600; }
   .original dd { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; }

@@ -291,7 +291,7 @@
   </Banner>
 {/if}
 
-<fieldset class="choices" disabled={saving} aria-busy={presetsBusy}>
+<fieldset class="choices pairs" disabled={saving} aria-busy={presetsBusy}>
   <legend class="visually-hidden">{t("setup.provider.title")}</legend>
   {#each CHOICES as item (item.value)}
     {#if item.value !== "local" || app.capabilities?.local_models !== false}

@@ -46,6 +46,10 @@ Default JSON fragment (other existing fields omitted):
 | `in_cycle` | boolean | `true`, including raw and custom entries; false excludes only cycling, not direct selection. |
 | `hotkey` | string array | `[]` disables direct selection. Uses the existing key names and validation below. |
 
+`cleanup.recent` lists the connections of services used before (`base_url`, `model`, `api_key_ref`,
+`reasoning_effort`), newest first and at most 12. The UI writes it when the service changes, so
+switching back restores the model. It never holds a key.
+
 `cleanup.active_style_id` is a string defaulting to `"clean"`; unknown ids normalize to
 `"clean"`. `hotkey.style_cycle_keys` is a string array defaulting to `[]` (off).
 

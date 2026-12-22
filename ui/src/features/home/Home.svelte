@@ -2,11 +2,11 @@
   import History from "../history/History.svelte";
   import { transcriptionLanguages } from "../profiles/profiles";
   import { api } from "../../lib/bridge/api";
-  import { app, errorText, loadStyleDefaults, setActiveStyle, t } from "../../lib/state/app.svelte";
+  import { app, errorText, loadStyleDefaults, saveConfig, setActiveStyle, t } from "../../lib/state/app.svelte";
   import { onPendingResultsChanged } from "../../lib/bridge/events";
   import { leave, rise, shift } from "../../lib/utils/motion";
   import { formatCombo } from "../dictation/hotkey";
-  import { navigate } from "../../lib/navigation/router.svelte";
+  import { leaving, navigate } from "../../lib/navigation/router.svelte";
   import { styleDisplayName } from "../dictation/styles";
   import { toast } from "../../lib/state/toast.svelte";
   import type { PendingResult, PendingResults } from "../../lib/bridge/types";
@@ -14,8 +14,9 @@
   import Button from "../../lib/components/Button.svelte";
   import Select from "../../lib/components/Select.svelte";
   import DictationControl from "../dictation/DictationControl.svelte";
-
-
+  import { cleanupService, cleanupServices, readyServices, recentConnection, withCleanupService, withLiveStyles, type CleanupService } from "../settings/cleanup";
+  import { serviceName } from "../settings/service-name";
+  import { activeKey } from "../profiles/active-key.svelte";
   import { mergePendingResults } from "./pending-results";
 
   let pending = $state<PendingResults>({ revision: 0, results: [] });
@@ -80,9 +81,7 @@
     }
   }
 
-  let missingKey = $state(false);
-  let keyBusy = $state(false);
-  let keyError = $state<string | null>(null);
+  const key = activeKey();
   let actionBusy = $state(false);
   let actionError = $state<string | null>(null);
   let profileBusy = $state(false);
@@ -95,40 +94,12 @@
   let styleTarget = $state<string | null>(null);
   let disposed = false;
 
-  const active = $derived(app.config?.profiles.find((p) => p.id === app.config?.active_profile_id) ?? null);
   const manyServices = $derived((app.config?.profiles.length ?? 0) >= 2);
-  // The service is named here only when there is no picker for it.
-  const details = $derived.by(() => {
-    if (!active) return undefined;
-    const language = transcriptionLanguages(app.lang, active.language, t("profiles.language_auto")).find((l) => l.value === active.language);
-    return [manyServices ? null : active.name, language?.label].filter(Boolean).join(" · ");
-  });
   const keyProblem = $derived(
     app.status.kind === "missing_key" || app.status.kind === "invalid_key" || app.status.kind === "credentials",
   );
 
   $effect(() => () => { disposed = true; });
-
-  $effect(() => {
-    const ref = active?.api_key_ref ?? null;
-    let keyDisposed = false;
-    missingKey = false;
-    keyError = null;
-    keyBusy = !!ref;
-    if (!ref) return;
-    async function checkKey(keyRef: string) {
-      try {
-        const has = await api.hasApiKey(keyRef);
-        if (!keyDisposed) missingKey = !has;
-      } catch (error) {
-        if (!keyDisposed) keyError = errorText(error);
-      } finally {
-        if (!keyDisposed) keyBusy = false;
-      }
-    }
-    void checkKey(ref);
-    return () => { keyDisposed = true; };
-  });
 
   async function runDictation(action: () => Promise<void>) {
     if (actionBusy || profileBusy || disposed) return;
@@ -162,6 +133,61 @@
       if (!disposed) profileBusy = false;
     }
   }
+
+  // AI cleanup services that can be used right away. The catalogue never changes: no deep reactivity.
+  let services = $state.raw<CleanupService[] | null>(null);
+  let serviceKeys = $state.raw<string[]>([]);
+  let serviceBusy = $state(false);
+  let serviceError = $state<string | null>(null);
+  const cleanupOn = $derived(app.config?.cleanup.enabled ?? false);
+  const serviceOptions = $derived(services && app.config
+    ? readyServices(app.config.cleanup, services, (ref) => serviceKeys.includes(ref)).map((s) => ({ value: s.id, label: serviceName(s) }))
+    : [{ value: "", label: t("common.loading") }]);
+  // A string, so unrelated config saves do not repeat the lookups.
+  const serviceRefs = $derived(!services || !app.config ? "" : [...new Set([
+    ...services.filter((s) => s.featured).map((s) => s.connection.api_key_ref), ...app.config.cleanup.recent.map((c) => c.api_key_ref),
+  ])].filter(Boolean).join("\n"));
+
+  $effect(() => {
+    if (!cleanupOn || services) return;
+    Promise.all([api.cleanupPresets(), api.cleanupCatalog()])
+      .then(([presets, catalog]) => { if (!disposed) services = cleanupServices(presets, catalog); })
+      .catch((error: unknown) => { if (!disposed) serviceError = errorText(error); });
+  });
+
+  $effect(() => {
+    if (!serviceRefs) return;
+    let stale = false;
+    Promise.all(serviceRefs.split("\n").map(async (ref) => (await api.hasApiKey(ref)) ? [ref] : []))
+      .then((found) => { if (!stale) serviceKeys = found.flat(); })
+      .catch((error: unknown) => { if (!stale) serviceError = errorText(error); });
+    return () => { stale = true; };
+  });
+
+  function selectedService() {
+    // Reconcile the native selection after a rejected save, even if config did not change.
+    void serviceBusy;
+    return services && app.config ? cleanupService(app.config.cleanup, services) : "";
+  }
+
+  async function setService(id: string) {
+    const all = services;
+    const service = all?.find((s) => s.id === id);
+    if (!all || !service || serviceBusy || disposed || app.status.state !== "idle" || id === selectedService()) return;
+    serviceBusy = true;
+    serviceError = null;
+    try {
+      await saveConfig((c) => {
+        c.cleanup = withLiveStyles(withCleanupService(c.cleanup, recentConnection(id, c.cleanup, all) ?? service.connection), c.cleanup);
+      });
+    } catch (error) {
+      if (!disposed) serviceError = errorText(error);
+    } finally {
+      if (!disposed) serviceBusy = false;
+    }
+  }
+
+  const editPage = (run: () => void) => ({ label: t("home.edit_page"), run });
 
   // Built-in style names arrive asynchronously; until then the stored names are shown.
   $effect(() => { loadStyleDefaults().catch(() => {}); });
@@ -236,32 +262,33 @@
     {/if}
     <DictationControl status={app.status} busy={actionBusy} disabled={profileBusy} feedbackVisible={app.status.state === "error" || !!actionError}
       shortcut={formatCombo(app.config?.hotkey.keys ?? [], app.lang, app.capabilities?.platform)}
-      {details} optionsVisible={manyServices || !!app.config?.cleanup.enabled || !!profileError || !!keyError || missingKey}
-      shortcutEnabled={app.config?.hotkey.enabled ?? false} mode={app.capabilities?.platform === "linux" && !app.capabilities.shortcut_release ? "toggle" : app.config?.hotkey.mode ?? "toggle"}
+      optionsVisible={manyServices || !!app.config?.cleanup.enabled || !!profileError || !!key.error}
+      shortcutEnabled={(app.config?.hotkey.enabled ?? false) && !app.hotkey.paused}
+      needsKey={key.missing} onaddkey={() => navigate("settings", "service")}
       ontoggle={() => void runDictation(api.toggleDictation)} oncancel={(action) => void runDictation(() => api.cancelDictation(action))}>
       {#snippet options()}
-          <div class="stack" aria-busy={profileBusy || keyBusy || styleBusy}>
+          <div class="stack" aria-busy={profileBusy || key.busy || serviceBusy || styleBusy}>
             {#if manyServices || app.config?.cleanup.enabled}
               <div class="pickers">
                 {#if manyServices}
                   <Select label={t("home.profile")} bind:value={selectedProfile, (id) => void setProfile(id)}
                     options={app.config?.profiles.map((profile) => ({ value: profile.id, label: profile.name })) ?? []}
-                    disabled={!app.config || app.status.state !== "idle" || profileBusy || actionBusy} />
+                    disabled={!app.config || app.status.state !== "idle" || profileBusy || actionBusy}
+                    action={editPage(() => navigate("settings", "service"))} />
                 {/if}
                 {#if app.config?.cleanup.enabled}
-                  <Select label={t("home.style")} bind:value={selectedStyle, (id) => void setStyle(id)} options={styleOptions} />
+                  <Select label={t("home.cleanup_service")} bind:value={selectedService, (id) => void setService(id)} options={serviceOptions}
+                    disabled={!services || app.status.state !== "idle" || serviceBusy || actionBusy}
+                    action={editPage(() => { leaving.focus = "cleanup"; navigate("settings", "service"); })} />
+                  <Select label={t("home.style")} bind:value={selectedStyle, (id) => void setStyle(id)} options={styleOptions}
+                    action={editPage(() => navigate("settings", "styles"))} />
                 {/if}
               </div>
             {/if}
             {#if profileError}<Banner tone="error">{profileError}</Banner>{/if}
+            {#if serviceError}<Banner tone="error">{serviceError}</Banner>{/if}
             {#if styleError}<Banner tone="error">{styleError}</Banner>{/if}
-            {#if keyError}<Banner tone="error">{keyError}</Banner>{/if}
-            {#if missingKey}
-              <Banner tone="warning">
-                {t("home.no_key")}
-                {#snippet action()}<Button onclick={() => navigate("settings", "service")}>{t("home.add_key")}</Button>{/snippet}
-              </Banner>
-            {/if}
+            {#if key.error}<Banner tone="error">{key.error}</Banner>{/if}
           </div>
       {/snippet}
       {#snippet feedback()}

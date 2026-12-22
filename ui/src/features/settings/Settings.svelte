@@ -1,8 +1,6 @@
 <script lang="ts">
   import SettingsLink from "./SettingsLink.svelte";
   import ShortcutRow from "./ShortcutRow.svelte";
-  import { formatCombo } from "../dictation/hotkey";
-  import { styleDisplayName } from "../dictation/styles";
   import Services from "./Services.svelte";
   import Usage from "../usage/Usage.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
@@ -13,7 +11,7 @@
   import CleanupStyles from "./CleanupStyles.svelte";
   import { tick, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
-  import { app, checkForUpdates, errorText, loadStyleDefaults, saveConfig, t } from "../../lib/state/app.svelte";
+  import { app, checkForUpdates, errorText, saveConfig, t } from "../../lib/state/app.svelte";
   import type { MessageKey } from "../../lib/i18n";
   import { reveal, rise } from "../../lib/utils/motion";
   import { toast } from "../../lib/state/toast.svelte";
@@ -23,7 +21,6 @@
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
   import Icon from "../../lib/components/Icon.svelte";
-  import InfoTip from "../../lib/components/InfoTip.svelte";
   import MicLevelTest from "../dictation/MicLevelTest.svelte";
   import PageHeader from "../../lib/components/PageHeader.svelte";
   import Select from "../../lib/components/Select.svelte";
@@ -55,14 +52,14 @@
       (link ?? root?.querySelector<HTMLElement>("h1"))?.focus();
     });
   });
-  // Built-in style names in the summary arrive asynchronously.
-  $effect(() => { loadStyleDefaults().catch(() => {}); });
 
   let errors = $state<Record<string, string | null>>({});
   // Bumped after a failed change: the controls re-read the live value and drop what the user picked.
   let revision = $state(0);
   // Text of a focused number input; null when it shows the live value.
   let drafts = $state<Record<string, string | null>>({});
+  // Why a typed number was changed, until the field is used again.
+  let notes = $state<Record<string, string | null>>({});
   let mics = $state<string[]>([]);
   let micsBusy = $state(false);
   let micsError = $state<string | null>(null);
@@ -272,33 +269,15 @@
     read: (c: AppConfig) => number,
     write: (c: AppConfig, n: number) => void,
   ) {
+    const typed = Number(input.value);
     const value = parseNumberInput(input.value, min, max, step);
+    notes[field] = value !== null && (typed < min || typed > max) ? t("settings.number_range", { min, max, value }) : null;
     if (value !== null) await save(field, (c) => write(c, value));
     if (disposed || !app.config) return;
     const stored = String(Number(read(app.config).toFixed(2)));
     input.value = stored;
     if (drafts[field] != null) drafts[field] = stored;
   }
-
-  // ---- Category summaries
-  const summaries = $derived.by(() => {
-    if (!config || !view) return null;
-    const service = config.profiles.find((p) => p.id === config.active_profile_id);
-    const style = config.cleanup.styles.find((s) => s.id === config.cleanup.active_style_id);
-    const rules = config.app_rules.enabled ? config.app_rules.rules.filter((r) => r.enabled).length : 0;
-    const label = (options: { value: string; label: string }[], value: string) => options.find((o) => o.value === value)?.label ?? value;
-    const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
-    return {
-      shortcuts: app.hotkey.error ? t("settings.summary.shortcut_error")
-        : config.hotkey.enabled ? formatCombo(config.hotkey.keys, app.lang, app.capabilities?.platform) : t("home.shortcut_off"),
-      recording: label(micOptions, view.microphone),
-      service: join(service?.name, t(config.cleanup.enabled ? "settings.summary.ai_on" : "settings.summary.ai_off"),
-        config.cleanup.enabled && style ? styleDisplayName(style, app.styleDefaults, app.lang) : null),
-      insertion: join(t(PASTE_METHOD_KEYS[config.paste.method]), rules ? t("settings.summary.app_rules", { count: rules }) : null),
-      history: t(config.history.enabled ? "settings.summary.history_on" : "settings.summary.history_off"),
-      general: join(label(languageOptions, view.language), label(themeOptions, view.theme)),
-    };
-  });
 
   // ---- Clear history
   let clearOpen = $state(false);
@@ -388,11 +367,12 @@
         <input {id} class="number" type="number" {min} {max} {step} inputmode="decimal" {disabled}
           value={numberText(field, read(config))}
           aria-describedby={describedBy}
-          onfocus={(e) => (drafts[field] = e.currentTarget.value)}
+          onfocus={(e) => { drafts[field] = e.currentTarget.value; notes[field] = null; }}
           onblur={() => (drafts[field] = null)}
           onchange={(e) => void commitNumber(field, e.currentTarget, min, max, step, read, write)} />
       {/snippet}
     </Field>
+    {#if notes[field]}<p class="note" role="status" transition:reveal>{notes[field]}</p>{/if}
   {/if}
 {/snippet}
 
@@ -402,15 +382,17 @@
   <div in:rise>
     <PageHeader title={section ? t(titles[section]) : t("settings.title")} info={section === "usage" ? t("usage.retained_note") : section === "ask" ? t("ask.description") : undefined}
       back={section ? { href: routeHash("settings", parent), label: t("settings.back_to", { page: t(parent ? titles[parent] : "settings.title") }) } : undefined} />
-  {#if config && view && summaries}
+  {#if config && view}
     {#if section === null}
       <div class="card links">
-        <SettingsLink section="shortcuts" icon="keyboard" title={t(titles.shortcuts)} summary={summaries.shortcuts} warning={!!app.hotkey.error} />
-        <SettingsLink section="recording" icon="mic" title={t(titles.recording)} summary={summaries.recording} />
-        <SettingsLink section="service" icon="key" title={t(titles.service)} summary={summaries.service} />
-        <SettingsLink section="insertion" icon="insert" title={t(titles.insertion)} summary={summaries.insertion} />
-        <SettingsLink section="history" icon="shield" title={t(titles.history)} summary={summaries.history} />
-        <SettingsLink section="general" icon="settings" title={t(titles.general)} summary={summaries.general} />
+        <SettingsLink section="shortcuts" icon="keyboard" title={t(titles.shortcuts)} />
+        <SettingsLink section="recording" icon="mic" title={t(titles.recording)} />
+        <SettingsLink section="service" icon="key" title={t(titles.service)} />
+        <SettingsLink section="styles" icon="pencil" title={t(titles.styles)} />
+        <SettingsLink section="ask" icon="chat" title={t(titles.ask)} />
+        <SettingsLink section="insertion" icon="insert" title={t(titles.insertion)} />
+        <SettingsLink section="history" icon="history" title={t(titles.history)} />
+        <SettingsLink section="general" icon="sliders" title={t(titles.general)} />
       </div>
     {:else if section === "service"}
       <Services onkeysaved={() => { keySaved++; }} />
@@ -429,7 +411,7 @@
           onchange={(v) => void save("hotkey_enabled", (c) => { c.hotkey.enabled = v; })} />
         {@render fieldError("hotkey_enabled")}
         <Select label={t("settings.mode")} options={modeOptions} value={view.mode}
-          info={app.capabilities?.platform === "linux" ? t("settings.mode_toggle_hint_linux") : config.hotkey.keys.includes("Escape") ? t("settings.cancel_from_home") : config.hotkey.mode === "toggle" ? t("settings.mode_toggle_hint") : undefined}
+          info={app.capabilities?.platform === "linux" ? t("settings.mode_toggle_hint_linux") : config.hotkey.keys.includes("Escape") ? t("settings.cancel_from_home") : undefined}
           onchange={(v) => void save("mode", (c) => { c.hotkey.mode = v as HotkeyMode; })} />
         {@render fieldError("mode")}
       </section>
@@ -437,15 +419,15 @@
         <ul class="shortcuts">
           <ShortcutRow keys={config.hotkey.keys} target="dictation" label={t("settings.dictation")}
             error={errors.hotkey_keys} onchange={(keys) => save("hotkey_keys", (c) => { c.hotkey.keys = keys; })} />
-          <ShortcutRow keys={config.hotkey.translate_keys ?? []} target="translate" optional label={t("settings.translate_shortcut")} info={t("settings.translate_shortcut_note")}
+          <ShortcutRow keys={config.hotkey.translate_keys ?? []} target="translate" optional label={t("settings.translate_shortcut")}
             error={errors.translate_keys} onchange={(keys) => save("translate_keys", (c) => { c.hotkey.translate_keys = keys; })} />
-          <ShortcutRow keys={config.hotkey.edit_keys ?? []} target="edit" optional label={t("settings.edit_shortcut")} info={t("settings.edit_shortcut_note")}
+          <ShortcutRow keys={config.hotkey.edit_keys ?? []} target="edit" optional label={t("settings.edit_shortcut")}
             error={errors.edit_keys} onchange={(keys) => save("edit_keys", (c) => { c.hotkey.edit_keys = keys; })} />
-          <ShortcutRow keys={config.hotkey.ask_keys ?? []} target="ask" optional label={t("settings.ask_shortcut")} info={t(app.capabilities?.platform === "linux" ? "ask.shortcut_hint_linux" : "ask.shortcut_hint")}
+          <ShortcutRow keys={config.hotkey.ask_keys ?? []} target="ask" optional label={t("settings.ask_shortcut")}
             error={errors.ask_keys} onchange={(keys) => save("ask_keys", (c) => { c.hotkey.ask_keys = keys; })} />
-          <ShortcutRow keys={config.hotkey.pause_keys ?? []} target="pause" optional label={t("settings.pause_shortcut")} info={t("settings.pause_shortcut_note")}
+          <ShortcutRow keys={config.hotkey.pause_keys ?? []} target="pause" optional label={t("settings.pause_shortcut")}
             error={errors.pause_keys} onchange={(keys) => save("pause_keys", (c) => { c.hotkey.pause_keys = keys; })} />
-          <ShortcutRow keys={config.hotkey.style_cycle_keys ?? []} target="style_cycle" optional label={t("settings.style_cycle_shortcut")} info={t("settings.style_cycle_shortcut_note")}
+          <ShortcutRow keys={config.hotkey.style_cycle_keys ?? []} target="style_cycle" optional label={t("settings.style_cycle_shortcut")}
             error={errors.style_cycle_keys} onchange={(keys) => save("style_cycle_keys", (c) => { c.hotkey.style_cycle_keys = keys; })} />
           {#if app.capabilities?.platform === "linux"}
             <ShortcutRow keys={config.hotkey.cancel_keys ?? []} target="cancel" optional label={t("settings.cancel_shortcut")} info={t("settings.cancel_shortcut_note")}
@@ -471,7 +453,7 @@
         {@render fieldError("mic")}
         {#if micsError}<Banner tone="error">{micsError}</Banner>{/if}
         <MicLevelTest device={config.recording.microphone} />
-        {@render numberInput("max_seconds", t("settings.max_seconds"), t("settings.max_seconds_hint"), 10, 600, 10, false,
+        {@render numberInput("max_seconds", t("settings.max_seconds"), undefined, 10, 600, 10, false,
         (c) => c.recording.max_seconds, (c, n) => { c.recording.max_seconds = n; })}
         {#if speechDetectionCustomized(config.recording)}
           <h2>{t("settings.speech_detection")}</h2>
@@ -482,7 +464,7 @@
       <section class="card stack" aria-labelledby="settings-feedback">
         <h2 id="settings-feedback">{t("settings.feedback")}</h2>
         <Switch label={t("settings.live_text")} checked={view.liveText}
-          info={config.recording.live_text && activeStreams === false ? t("settings.live_text_unsupported") : t("settings.live_text_hint")}
+          info={activeStreams === false ? t("settings.live_text_unsupported") : undefined}
           onchange={(v) => void save("live_text", (c) => { c.recording.live_text = v; })} />
         {@render fieldError("live_text")}
         <Switch label={t("settings.sound")} checked={view.sound}
@@ -501,11 +483,10 @@
         {#if config.media.enabled}
           <Select label={t("settings.media_mode")} options={mediaModeOptions} value={view.mediaMode}
             disabled={!config.media.enabled}
-            info={config.media.mode === "duck" ? t("settings.media_mode_duck_hint") : t("settings.media_mode_pause_hint")}
             onchange={(v) => void save("media_mode", (c) => { c.media.mode = v as MediaMode; })} />
           {@render fieldError("media_mode")}
           {#if config.media.mode === "duck"}
-            {@render numberInput("duck_volume", t("settings.media_duck_volume"), t("settings.media_duck_volume_hint"),
+            {@render numberInput("duck_volume", t("settings.media_duck_volume"), undefined,
               duckPercentRange.min, duckPercentRange.max, duckPercentRange.step, !config.media.enabled,
               (c) => c.media.duck_volume_percent, (c, n) => { c.media.duck_volume_percent = n; })}
           {/if}
@@ -520,7 +501,7 @@
         {@render fieldError("translate_language")}
         {@render fieldError("translate_languages")}
         {#if config.translate.model !== null}
-          <Field label={t("translate.model")} info={t("translate.model_hint")} error={errors.translate_model}>
+          <Field label={t("translate.model")} error={errors.translate_model}>
             {#snippet children(id, describedBy)}
               <input {id} class="wide" value={view.translateModel} aria-describedby={describedBy} placeholder={config.cleanup.model}
                 autocomplete="off" spellcheck="false"
@@ -536,11 +517,10 @@
           onchange={(v) => void save("paste_method", (c) => { c.paste.method = v as PasteMethod; })} />
         {@render fieldError("paste_method")}
         <Select label={t("settings.paste_after")} options={pasteAfterOptions} value={view.pasteAfter}
-          info={t("settings.paste_after_hint")}
           onchange={(v) => void save("paste_after", (c) => { c.paste.after = v as PasteAfter; })} />
         {@render fieldError("paste_after")}
         <Switch label={t("settings.restore_clipboard")}
-          info={config.paste.method === "type" ? t("settings.restore_clipboard_type") : t("settings.restore_clipboard_hint")}
+          info={config.paste.method === "type" ? t("settings.restore_clipboard_type") : undefined}
           disabled={config.paste.method === "type"}
           checked={view.restoreClipboard}
           onchange={(v) => void save("restore_clipboard", (c) => { c.paste.restore_clipboard = v; })} />
@@ -550,7 +530,7 @@
         {@render fieldError("trailing_space")}
       </section>
       {#if app.capabilities?.per_app_rules !== false}
-        <div class="card links"><SettingsLink section="apps" title={t("app_rules.title")} summary={t("settings.apps_hint")} /></div>
+        <div class="card links"><SettingsLink section="apps" icon="window" title={t("app_rules.title")} /></div>
       {/if}
     {:else if section === "history"}
       <section class="card stack" aria-label={t(titles.history)}>
@@ -569,11 +549,11 @@
         {@render numberInput("max_entries", t("settings.max_entries"), t("settings.max_entries_hint"), 0, 100000, 1,
           !config.history.enabled,
           (c) => c.history.max_entries, (c, n) => { c.history.max_entries = n; })}
-        <Switch label={t("settings.learning")} info={t("settings.learning_hint")} checked={view.learning}
+        <Switch label={t("settings.learning")} checked={view.learning}
           onchange={(v) => void save("learning", (c) => { c.learning.enabled = v; })} />
         {@render fieldError("learning")}
       </section>
-      <div class="card links"><SettingsLink section="usage" title={t("usage.title")} summary={t("settings.usage_hint")} /></div>
+      <div class="card links"><SettingsLink section="usage" icon="usage" title={t("usage.title")} /></div>
       <div><Button onclick={() => { clearError = null; clearOpen = true; }}><Icon name="trash" />{t("history.clear")}</Button></div>
     {:else if section === "general"}
       <section class="card stack" aria-label={t(titles.general)}>
@@ -600,10 +580,10 @@
         {#if app.info}<p>{t("settings.version", { version: app.info.version })}</p>{/if}
         {#if app.capabilities?.updates === false}<p>{t("settings.updates_linux")}</p>{:else}
         <Switch label={t("settings.check_updates")} checked={view.checkUpdates} disabled={debugBuild}
-          info={debugBuild ? t("update.debug") : t("settings.check_updates_hint")}
+          info={debugBuild ? t("update.debug") : undefined}
           onchange={(v) => void save("check_updates", (c) => { c.ui.check_updates = v; })} />
         {@render fieldError("check_updates")}
-        <p role="status">{t(updateStatus.key, updateStatus.params)}</p>
+        <p role="status" hidden={app.update.kind === "idle"}>{t(updateStatus.key, updateStatus.params)}</p>
         {#if installing}<UpdateProgress downloaded={installing.downloaded} total={installing.total} />{/if}
         <div class="row">
           <Button busy={app.update.kind === "checking"} disabled={debugBuild || installing !== null}
@@ -618,12 +598,12 @@
         {#if app.info}
           <dl class="paths">
             {#each [
-              { field: "copy_data", label: t("settings.data_dir"), info: t(app.capabilities?.platform === "linux" ? "settings.keys_note_linux" : "settings.keys_note"), path: app.info.data_dir },
-              { field: "copy_log", label: t("settings.log_dir"), info: t("settings.logs_note"), path: app.info.log_dir },
-              { field: "copy_cli", label: t("settings.cli_path"), info: undefined, path: app.info.cli_path },
+              { field: "copy_data", label: t("settings.data_dir"), path: app.info.data_dir },
+              { field: "copy_log", label: t("settings.log_dir"), path: app.info.log_dir },
+              { field: "copy_cli", label: t("settings.cli_path"), path: app.info.cli_path },
             ] as item (item.field)}
               <div>
-                <dt><InfoTip text={item.info}><span id={`settings-${item.field}`}>{item.label}</span></InfoTip></dt>
+                <dt id={`settings-${item.field}`}>{item.label}</dt>
                 <dd>
                   <code>{item.path}</code>
                   <Button variant="ghost" aria-label={t("common.copy")} title={t("common.copy")}
@@ -666,10 +646,11 @@
   .mic-row { display: flex; align-items: flex-end; gap: var(--space-2); }
   .grow { flex: 1; min-width: 0; }
   .number { width: 120px; }
+  .note { color: var(--text-muted); font-size: var(--text-sm); }
   .wide { width: 100%; }
   .paths { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; }
   dt { font-weight: 600; }
   dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
   dd .error { flex-basis: 100%; }
-  dd code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: var(--space-1) var(--space-2); background: var(--surface-2); border-radius: var(--radius-sm); }
+  dd code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: var(--space-1) var(--space-2); background: var(--control); border-radius: var(--radius-sm); }
 </style>

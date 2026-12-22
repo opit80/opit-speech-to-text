@@ -13,7 +13,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::core::w;
 
-use crate::platform::overlay::{Palette, Rgb, WAVE_BARS, WIDTH, fit_line, fit_live, fit_status, format_elapsed, scale};
+use crate::platform::overlay::{
+    Palette, Rgb, WAVE_BARS, WIDTH, fit_line, fit_live, fit_status, fit_text, format_elapsed, scale, word_ranges,
+};
 use crate::platform::{OverlayView, Tone};
 
 /// Logical (96-dpi) layout constants.
@@ -35,6 +37,9 @@ const LIVE_WIDTH: i32 = 480;
 const LIVE_HEIGHT: i32 = 60;
 /// Longest detail below the clock.
 const LIVE_DETAIL: i32 = 110;
+/// The pasted text: lines below the status, and the room above and below both.
+const PASTED_LINES: usize = 4;
+const PASTED_PAD: i32 = 12;
 /// Transparent room around the panel for its shadow.
 pub(super) const SHADOW: i32 = 14;
 
@@ -91,6 +96,8 @@ pub(super) struct Frame {
     pub palette: Palette,
     /// 0..1 turn of the progress ring; None draws it still.
     pub spin: Option<f32>,
+    /// Words of the pasted text to underline.
+    pub misspelled: Vec<String>,
 }
 
 /// A memory DC with a 32-bit top-down bitmap. Freed on drop.
@@ -191,6 +198,20 @@ impl Picture {
         );
     }
 
+    /// The wavy line under a misspelled word.
+    fn wave(&mut self, left: f32, right: f32, y: f32, k: f32, color: Rgb) {
+        let (height, turn) = (1.1 * k, std::f32::consts::TAU / (4.5 * k));
+        self.shape(
+            (left, y - 2.0 * k, right, y + 2.0 * k),
+            color,
+            |x, _| if (left..=right).contains(&x) { 1.0 } else { 0.0 },
+            |x, py| {
+                let (sin, cos) = ((x - left) * turn).sin_cos();
+                (py - y - height * sin).abs() / (height * turn * cos).hypot(1.0) - 0.55 * k
+            },
+        );
+    }
+
     fn text(&mut self, value: &str, area: RECT, font: HFONT, color: Rgb, align: DRAW_TEXT_FORMAT) {
         let mut wide: Vec<u16> = value.encode_utf16().collect();
         let mut area = area;
@@ -265,6 +286,7 @@ pub(super) struct Layout {
     pub lines: Vec<String>,
     pub detail: String,
     pub live: Vec<String>,
+    pub pasted: Vec<String>,
     /// Number of waveform bars that fit beside the status.
     bars: i32,
     timer_width: i32,
@@ -307,6 +329,7 @@ impl Layout {
                     lines: Vec::new(),
                     detail,
                     live: lines(fit_live(live, room, |v| measure(dc, fonts.text, v))),
+                    pasted: Vec::new(),
                     bars: MIN_BARS,
                     timer_width: side,
                     button_width: 0,
@@ -326,6 +349,7 @@ impl Layout {
                 lines: vec![status],
                 detail,
                 live: Vec::new(),
+                pasted: Vec::new(),
                 bars: ((width - around - text + s(BAR_STEP - BAR)) / s(BAR_STEP).max(1)).clamp(0, WAVE_BARS as i32),
                 timer_width,
                 button_width: 0,
@@ -336,6 +360,29 @@ impl Layout {
             let button_width =
                 view.button.as_ref().map_or(0, |b| measure(dc, fonts.strong, &b.label) + s(24)).min(room);
             let text = view.status_line();
+            let pasted = match &view.pasted {
+                Some(pasted) if view.button.is_none() => {
+                    fit_text(&pasted.text, room, PASTED_LINES, |v| measure(dc, fonts.text, v))
+                }
+                _ => Vec::new(),
+            };
+            if !pasted.is_empty() {
+                let status = lines(fit_status(&text, room, |v| measure(dc, fonts.small, v)));
+                let widest = pasted.iter().map(|l| measure(dc, fonts.text, l));
+                let widest = widest.chain(status.iter().map(|l| measure(dc, fonts.small, l))).max().unwrap_or(0);
+                return Self {
+                    width: (s(TEXT_LEFT + PAD) + widest).clamp(s(MIN_WIDTH), max),
+                    height: s(2 * PASTED_PAD) + status.len() as i32 * s(SMALL_LINE) + pasted.len() as i32 * s(LINE),
+                    lines: status,
+                    detail: String::new(),
+                    live: Vec::new(),
+                    pasted,
+                    bars: 0,
+                    timer_width: 0,
+                    button_width: 0,
+                    stacked: false,
+                };
+            }
             let whole = measure(dc, fonts.text, &text);
             let beside = if button_width > 0 { button_width + s(16) } else { 0 };
             let stacked = button_width > 0 && whole > room - beside;
@@ -351,6 +398,7 @@ impl Layout {
                 lines,
                 detail: String::new(),
                 live: Vec::new(),
+                pasted: Vec::new(),
                 bars: 0,
                 timer_width: 0,
                 button_width,
@@ -384,7 +432,14 @@ pub(super) fn draw(frame: &Frame, fonts: &Fonts) -> Option<Picture> {
         bottom: margin + bottom,
     };
     let live = !layout.live.is_empty();
-    let row = if live { h } else { s(HEIGHT) };
+    let row = if live {
+        h
+    } else if layout.pasted.is_empty() {
+        s(HEIGHT)
+    } else {
+        // Beside the status and the first line of the text.
+        s(2 * PASTED_PAD + SMALL_LINE + LINE)
+    };
     let center = ((margin + s(PAD)) as f32 + s(ICON) as f32 / 2.0, margin as f32 + row as f32 / 2.0);
 
     if let Some(level) = view.level {
@@ -437,6 +492,22 @@ pub(super) fn draw(frame: &Frame, fonts: &Fonts) -> Option<Picture> {
                 let area = rect(end, top + s(LINE), w - s(PAD), top + s(LINE) + below);
                 p.text(&layout.detail, area, fonts.small, muted, DT_RIGHT);
             }
+        }
+    } else if !layout.pasted.is_empty() {
+        draw_icon(&mut p, view.tone, center, k, accent, palette.bg, frame.spin);
+        let mut top = s(PASTED_PAD);
+        for line in &layout.lines {
+            p.text(line, rect(s(TEXT_LEFT), top, w, top + s(SMALL_LINE)), fonts.small, muted, DT_LEFT);
+            top += s(SMALL_LINE);
+        }
+        for line in &layout.pasted {
+            p.text(line, rect(s(TEXT_LEFT), top, w, top + s(LINE)), fonts.text, palette.fg, DT_LEFT);
+            for word in word_ranges(line, &frame.misspelled) {
+                let x = |end: usize| (margin + s(TEXT_LEFT) + measure(p.dc, fonts.text, &line[..end])) as f32;
+                let (left, right) = (x(word.start), x(word.end));
+                p.wave(left, right, (margin + top + s(LINE)) as f32 - 1.5 * k, k, palette.accent(Tone::Error));
+            }
+            top += s(LINE);
         }
     } else {
         draw_icon(&mut p, view.tone, center, k, accent, palette.bg, frame.spin);
@@ -504,11 +575,12 @@ mod tests {
 
     use super::*;
     use crate::i18n::Lang;
-    use crate::platform::{OverlayAction, OverlayButton, RecordingTiming};
+    use crate::platform::{OverlayAction, OverlayButton, PastedText, RecordingTiming};
 
     fn message(tone: Tone, text: &str, button: Option<&str>) -> OverlayView {
         OverlayView {
             live_text: None,
+            pasted: None,
             tone,
             text: text.into(),
             detail: String::new(),
@@ -595,6 +667,30 @@ mod tests {
         }
     }
 
+    fn pasted(text: &str) -> OverlayView {
+        let pasted = PastedText { text: text.into(), language: "tr".into(), terms: Vec::new() };
+        OverlayView { pasted: Some(pasted), ..message(Tone::Success, &Lang::Tr.pasted(0.9), None) }
+    }
+
+    #[test]
+    fn pasted_text_grows_the_panel_up_to_four_lines() {
+        let probe = Picture::new(1, 1).unwrap();
+        for dpi in [96, 144, 192] {
+            let fonts = Fonts::new(dpi);
+            let layout = |text: &str| Layout::new(probe.dc, &pasted(text), &fonts);
+            let short = layout("Tamam");
+            assert_eq!((short.lines.len(), short.pasted.as_slice()), (1, &["Tamam".to_owned()][..]), "{dpi}");
+            let long = layout(&"uzun bir metin ".repeat(60));
+            assert_eq!(long.pasted.len(), PASTED_LINES, "{dpi}");
+            assert!(long.pasted[3].ends_with('…') && long.width <= scale(WIDTH, dpi) && long.height > short.height);
+            // Nothing to show below the status: the plain panel.
+            assert_eq!(
+                layout(" "),
+                Layout::new(probe.dc, &message(Tone::Success, &Lang::Tr.pasted(0.9), None), &fonts)
+            );
+        }
+    }
+
     #[test]
     fn the_picture_is_premultiplied_and_transparent_at_its_corners() {
         for (light, contrast) in [(false, None), (true, None), (false, Some(((0, 0, 0), (255, 255, 255))))] {
@@ -604,6 +700,7 @@ mod tests {
                 waveform: vec![f32::NAN, 2.0, -1.0, 0.5],
                 palette,
                 spin: None,
+                misspelled: Vec::new(),
             };
             let mut picture = draw(&frame, &Fonts::new(96)).unwrap();
             let center = ((picture.height / 2 * picture.width + SHADOW + 4) * 4) as usize;
@@ -645,7 +742,15 @@ mod tests {
             ),
             (message(Tone::Busy, lang.transcribing(), None), vec![]),
             (message(Tone::Busy, lang.cleaning_skippable(), None), vec![]),
-            (message(Tone::Success, &lang.pasted(0.9), None), vec![]),
+            (pasted("Bu cümlede otomati kişaretleme var."), vec![]),
+            (pasted("Toplantıdan önce GitHub değişikliklerini kontrol edelim."), vec![]),
+            (
+                pasted(
+                    &"Taslağı cuma öğleden sonraya kadar gönderebilir misin? Derleme hem Windows'ta hem Linux'ta geçti. "
+                        .repeat(4),
+                ),
+                vec![],
+            ),
             (message(Tone::Neutral, "Resmî", None), vec![]),
             (message(Tone::Warning, "Ses algılanmadı", Some(lang.retry())), vec![]),
             (
@@ -659,7 +764,7 @@ mod tests {
         ];
         let dpi = 144;
         let fonts = Fonts::new(dpi);
-        let mut sheet = Picture::new(scale(1080, dpi), scale(1160, dpi)).unwrap();
+        let mut sheet = Picture::new(scale(1080, dpi), scale(1480, dpi)).unwrap();
         let (width, half) = (sheet.width, sheet.width / 2);
         for (index, pixel) in sheet.pixels().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let value = if index as i32 % width < half { 32 } else { 232 };
@@ -669,7 +774,9 @@ mod tests {
             let mut top = 10;
             for (view, waveform) in &views {
                 let palette = Palette::select(light, None);
-                let frame = Frame { view: view.clone(), waveform: waveform.clone(), palette, spin: Some(0.1) };
+                let misspelled = vec!["otomati".to_owned(), "kişaretleme".to_owned()];
+                let frame =
+                    Frame { view: view.clone(), waveform: waveform.clone(), palette, spin: Some(0.1), misspelled };
                 let mut picture = draw(&frame, &fonts).unwrap();
                 let (w, h) = (picture.width, picture.height);
                 let source = picture.pixels().to_vec();

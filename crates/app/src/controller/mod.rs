@@ -33,7 +33,7 @@ use tokio::task::AbortHandle;
 use tracing::{info, warn};
 
 pub use handle::{ControlAction, ControllerHandle, HoldRefusal, Inbox, UpdateHold, WorkGuard, channel};
-pub use status::{CancelAction, DictationState, DictationStatus, ErrorKind, meter};
+pub use status::{CancelAction, DictationState, DictationStatus, ErrorKind, RecordingProgress, meter};
 
 use status::view;
 use transcription::prepare_off_thread;
@@ -46,7 +46,10 @@ use crate::platform::{
 };
 use crate::settings::{Settings, SettingsHandle};
 
-const PASTED_HIDE: Duration = Duration::from_millis(1_500);
+/// The pasted text stays long enough to be read: a base plus some time per character.
+const PASTED_HIDE: Duration = Duration::from_secs(2);
+const PASTED_HIDE_PER_CHAR: Duration = Duration::from_millis(45);
+const PASTED_HIDE_MAX: Duration = Duration::from_secs(10);
 const INFO_HIDE: Duration = Duration::from_millis(2_500);
 const CANCEL_HIDE: Duration = Duration::from_millis(1_000);
 const WARNING_HIDE: Duration = Duration::from_secs(5);
@@ -113,6 +116,8 @@ pub trait HistorySink: Send + Sync {
 /// Notifications for the tray and the web UI.
 pub trait UiEvents: Send + Sync {
     fn status_changed(&self, status: &DictationStatus);
+    /// Input level and length of the running recording, about 20 times a second.
+    fn recording_progress(&self, _progress: RecordingProgress) {}
     fn history_added(&self, id: i64);
     fn open_settings(&self);
     #[cfg(target_os = "linux")]

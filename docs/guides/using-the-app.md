@@ -45,23 +45,35 @@ The sidebar has Dictate, Files, Dictionary and Settings.
 | Dictate | A start/stop button with the current state, a service switch when two or more transcription services exist, a style switch when AI cleanup is on, and every stored dictation below, grouped by day. Search matches Turkish letters loosely (`ı`/`i`, `ş`/`s` …). Each dictation is one line with a copy button; open it to read all of it, edit it, delete it, play its audio when audio saving is on, or select a misrecognised word and use **Add to dictionary**. Warns when the active service has no API key. |
 | Files | Transcribe an audio or video file with the active service while dictation stays available. See [File transcription](file-transcription.md). |
 | Dictionary | Words to spell correctly and misheard words with their correction, stored in `user.yaml`. **Replacements and silence phrases** holds the remaining rules. **Advanced** has number spelling, a text preview, the context sentence with its prompt budget, and raw YAML editing. |
-| Settings | Six pages, each showing its current value in the list: Shortcuts, Microphone and recording, Services and API keys, Text insertion, History and privacy, and General. |
+| Settings | Eight pages: Shortcuts, Microphone and recording, Services and API keys, Styles and translation, Ask an agent, Text insertion, History and privacy, and General. |
 
-Closing the window keeps the app running in the tray; open it again from the tray icon.
+Closing the window keeps the app running in the tray; open it again from the tray icon. It returns
+to the size and place it had.
 
 ## Settings
 
-Most Settings controls save immediately. AI cleanup, Ask, transcription services and the dictionary
-have a save button.
+Most Settings controls and the dictionary save immediately; a removed dictionary entry can be taken
+back for a few seconds. AI cleanup, Ask, transcription services and the dictionary's raw YAML view
+have a save button, and the app asks before you leave them with unsaved changes.
 
 | Settings page | What it holds |
 |---|---|
 | Shortcuts | Every shortcut in one list, the shortcut switch and the toggle or push-to-talk mode. |
 | Microphone and recording | Microphone and its test, recording limit, live text, sounds, status overlay position and other apps' sound. |
-| Services and API keys | Both services a dictation passes through, one below the other. **Speech to text**: pick a service, store or remove its API key, set model and language, test the connection; address, prompt options, a fallback service and a second account are under **Advanced**. **AI cleanup**: its service, API key, on/off switch and active style. Links lead to styles and translation, and to Ask. A new speech service is used only after its key passes the test, or when you choose **Use this service**. |
+| Services and API keys | Both services a dictation passes through, one below the other. **Speech to text**: pick a service, store or remove its API key, set model and language, test the connection; address, prompt options, a fallback service and a second account are under **Advanced**. **AI cleanup**: its service, API key, on/off switch and active style. A check marks the service in use. A new speech service is used only after its key passes the test, or when you choose **Use this service**. |
+| Styles and translation | The cleanup styles and the target language of **Dictate and translate**. |
+| Ask an agent | The agent that answers spoken requests, its API key or CLI permissions, and where the answer goes. |
 | Text insertion | How text is inserted, what happens afterwards, and per-app rules on their own page. |
 | History and privacy | What is stored and for how long, clearing the history, and Usage: dictation count, recording time, written characters and average processing time. Usage counts only retained history; it is not provider billing or quota. |
 | General | Interface language, theme, startup, updates and folders. |
+
+With AI cleanup on, the dictation page also switches the cleanup service (those with a stored key) and
+its style. The first entry of each list opens the page where that choice is edited.
+
+After a paste the status overlay shows the pasted text, or its beginning, for 2 to 10 seconds
+depending on its length. On Windows, words that the system's spell checker does not know in the
+dictated language are underlined; English words and your dictionary entries are not. The check runs
+on your computer and needs the language's spelling dictionary, which Windows installs with the language.
 
 Style shortcuts are in each style editor's **More** section. Service forms keep format, processing and
 fallback options under **Advanced**. Hidden settings retain their saved values and continue to apply.
@@ -104,7 +116,8 @@ on other desktops). See
 | Settings and data | `%APPDATA%\opit-speech-to-text\` | `$XDG_CONFIG_HOME/opit-speech-to-text/` (normally `~/.config/opit-speech-to-text/`) |
 | API keys | Windows Credential Manager, entries ending in `.opit-speech-to-text` | Secret Service through `secret-tool`, with attributes `service opit-speech-to-text` and `key_ref <reference>` |
 
-The data folder holds `config.json` (settings and profiles), `rules/user.yaml` (your personal
+The data folder holds `config.json` (settings and profiles), `window.json` (size and place of the
+window), `rules/user.yaml` (your personal
 rules), `history.db`, `audio/` (only when audio saving is on) and `logs/` (7 days). On Windows,
 downloaded local models are kept in `%LOCALAPPDATA%\opit-speech-to-text\local\`. On Linux, media
 ducking keeps a small `media-duck.json` recovery record in the data folder so that volumes can be

@@ -6,6 +6,8 @@
     /** A short state below the label. */
     note?: string;
     tone?: "success" | "warning";
+    /** Marked with a check: this one is in use, whichever tile is being looked at. */
+    active?: boolean;
   }
   interface Props {
     /** Accessible name of the group; not shown. */
@@ -32,7 +34,7 @@
         <span class="label">{option.label}</span>
         {#if option.note}<span class="note {option.tone ?? ''}">{option.note}</span>{/if}
       </span>
-      {#if !compact}<span class="mark"><Icon name="check" size={14} /></span>{/if}
+      {#if !compact}<span class="mark" class:active={option.active}><Icon name="check" size={14} /></span>{/if}
     </label>
   {/each}
 </fieldset>
@@ -40,9 +42,9 @@
 <style>
   fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
   .dense { grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); }
-  .tile { position: relative; display: flex; align-items: center; gap: var(--space-2); min-height: 56px; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; transition: background-color var(--motion) var(--ease-out), border-color var(--motion) var(--ease-out), box-shadow var(--motion) var(--ease-out); }
-  .tile:hover { border-color: var(--control-border); }
-  .tile:has(:checked) { border-color: var(--accent); background: var(--info-bg); box-shadow: inset 0 0 0 1px var(--accent); }
+  .tile { position: relative; display: flex; align-items: center; gap: var(--space-2); min-height: 52px; padding: var(--space-2) var(--space-3); border-radius: var(--radius); background: var(--control); cursor: pointer; transition: background-color var(--motion) var(--ease-out); }
+  .tile:hover { background: var(--control-hover); }
+  .tile:has(:checked) { background: var(--selected); }
   .tile:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
   .text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
@@ -51,7 +53,7 @@
   .note.success { color: var(--success); }
   .note.warning { color: var(--warning); }
   .mark { display: inline-flex; color: var(--accent); opacity: 0; transform: scale(0.6); transition: opacity var(--motion-fast) var(--ease-out), transform var(--motion) var(--ease-spring); }
-  .tile:has(:checked) .mark { opacity: 1; transform: none; }
+  .mark.active { opacity: 1; transform: none; }
   .dense .mark { position: absolute; top: var(--space-2); right: var(--space-2); }
   .compact { display: flex; flex-wrap: wrap; }
   .compact .tile { min-height: 32px; padding: var(--space-1) var(--space-3); }

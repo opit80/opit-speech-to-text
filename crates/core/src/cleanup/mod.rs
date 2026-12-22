@@ -16,7 +16,7 @@ mod transport;
 
 pub use catalog::{CatalogService, catalog};
 pub(crate) use config::legacy_config;
-pub use config::{CleanupConfig, CleanupError, CleanupPreset, CleanupStatus, KEY_REF, presets};
+pub use config::{CleanupConfig, CleanupConnection, CleanupError, CleanupPreset, CleanupStatus, KEY_REF, presets};
 pub use prompts::{CleanupPrompt, EN_PROMPT, TR_PROMPT, default_prompt, prompt_language, system_prompt};
 pub use response::{strip_answer, strip_answer_with_limit};
 pub use styles::CleanupStyle;

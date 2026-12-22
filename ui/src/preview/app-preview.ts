@@ -16,7 +16,7 @@ const localPreset: Profile = { provider:"local_whisper",id:"local",name:"Local (
 const deepgramPreset: Profile = { provider:"deepgram",id:"deepgram",name:"Deepgram",base_url:"https://api.deepgram.com/v1",model:"nova-3",api_key_ref:"deepgram",language:"tr",audio_format:"wav",response_format:"json",send_prompt:false,send_keywords:false,apply_rules:true,apply_cleanup:true,fallback_profile_id:null };
 const groqPreset: Profile = { provider: "openai_compatible", id: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3", api_key_ref: "groq", language: "tr", audio_format: "flac", response_format: "verbose_json", send_prompt: true, send_keywords: false, apply_rules: true, apply_cleanup: true, fallback_profile_id: null };
 // Names of keys "stored" in this preview; `keys=true` starts with working services.
-const storedKeys = new Set(params.get("keys") === "true" ? ["groq", "cleanup"] : []);
+const storedKeys = new Set(params.get("keys") === "true" ? ["groq", "cleanup", "cleanup-openai", "cleanup-groq"] : []);
 const localPreview: LocalState = {
   builds:[{ id:"blas",file:"preview.zip",url:"",sha256:"",size:21715607 },{ id:"cuda12",file:"preview.zip",url:"",sha256:"",size:684913404 }],
   models:[{ id:"ggml-tiny-q5_1.bin",file:"ggml-tiny-q5_1.bin",url:"",sha256:"",size:32152673 },{ id:localPreset.model,file:localPreset.model,url:"",sha256:"",size:574041195 }],
@@ -37,11 +37,11 @@ const config: AppConfig = {
   revision: 0,
   local: { build: "blas", threads: 0, gpu: false, idle_minutes: 10, preload: false, models_folder: null },
   ask: { agent: "chat", base_url: "https://api.openai.com/v1", chat_model: "gpt-4.1-mini", api_key_ref: "ask", claude_model: "sonnet", codex_model: "", permission: "restricted", working_dir: "", timeout_seconds: 180, output: "paste", continue_minutes: 10, cleanup_request: false },
-  cleanup: { enabled: false, base_url: "https://inference.baseten.co/v1", model: "deepseek-ai/DeepSeek-V4.1-Flash-Fast", api_key_ref: "cleanup", prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean", styles: previewStyles },
+  cleanup: { enabled: params.get("pickers") === "true", base_url: "https://inference.baseten.co/v1", model: "deepseek-ai/DeepSeek-V4.1-Flash-Fast", api_key_ref: "cleanup", prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean", styles: previewStyles, recent: [] },
   schema_version: 1,
   ui_language: params.get("lang") === "en" ? "en" : "tr",
   active_profile_id: "groq",
-  profiles: [groqPreset],
+  profiles: params.get("pickers") === "true" ? [groqPreset, deepgramPreset] : [groqPreset],
   hotkey: { cancel_keys: [], ask_keys: [], pause_keys: [], style_cycle_keys: [], edit_keys: params.get("voice") === "true" ? ["F18"] : [], translate_keys: params.get("voice") === "true" ? ["F19"] : [], keys: ["RightCtrl", "RightShift"], mode: params.get("mode") === "ptt" ? "push_to_talk" : "toggle", enabled: true },
   recording: { microphone: null, max_seconds: 180, ...speechDetectionDefaults, live_text: params.get("live") === "true" },
   paste: { method: "ctrl_v", after: "none", restore_clipboard: false, trailing_space: true },
@@ -117,6 +117,13 @@ let fileState: FileState = { revision: 0, name: null, phase: "idle", progress: n
   options: { language: null, cleanup: false, speakers: false }, unsaved: false };
 const fileEvent = () => ({ revision: fileState.revision, phase: fileState.phase, progress: fileState.progress, unsaved: fileState.unsaved });
 const fileText = "Toplantı notlarını birlikte gözden geçirelim.";
+let recordedMs = startingRecording ? 42_000 : 0;
+setInterval(() => {
+  if (status.state !== "recording") { recordedMs = 0; return; }
+  recordedMs += 50;
+  const level = Math.max(0, 0.45 + 0.35 * Math.sin(recordedMs / 260) + 0.2 * Math.sin(recordedMs / 90));
+  void emit("recording-progress", { level, elapsed_ms: recordedMs, max_ms: config.recording.max_seconds * 1000 });
+}, 50);
 async function changeStatus(state: DictationStatus["state"]) {
   status = { state, cancel_action: state === "recording" || state === "transcribing" ? "cancel" : null, can_retry: false, waiting: 0, paused: false };
   await emit("dictation-status", status);
@@ -163,7 +170,7 @@ mockIPC(async (command, payload) => {
         fileState = { ...fileState, revision: fileState.revision + 1, phase: "idle", progress: null, result: null, unsaved: false };
       await emit("file-progress", fileEvent());
       return structuredClone(fileState);
-    case "app_info": return { version: "0.2.0", data_dir: "", log_dir: "", system_locale: "tr-TR", debug_build: true };
+    case "app_info": return { version: "0.5.0", data_dir: "", log_dir: "", system_locale: "tr-TR", debug_build: true };
     case "platform_capabilities": return { platform: "windows", local_models: true, per_app_rules: true, overlay: true, media_duck: true, updates: true, tray: true, shortcut_release: true, shortcut_capture: true, shortcut_backend: "windows" };
     case "get_config": return structuredClone(config);
     case "get_status": return structuredClone(status);
@@ -232,7 +239,7 @@ mockIPC(async (command, payload) => {
     case "set_hotkey_capture":
     case "validate_hotkey": return;
     case "history_recent": return rows.slice(0, (payload as {limit: number}).limit);
-    case "history_search": return rows;
+    case "history_search": return rows.filter((row) => row.text.toLocaleLowerCase("tr").includes((payload as {query: string}).query.toLocaleLowerCase("tr")));
     case "history_delete": rows = rows.filter(row => row.id !== (payload as {id: number}).id); return;
     case "history_clear": rows = []; return;
     case "history_update_text": {

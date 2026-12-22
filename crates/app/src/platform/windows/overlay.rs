@@ -34,16 +34,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PCWSTR, w};
 
 use super::call_guarded;
-use super::overlay_draw::{self as drawing, Fonts, Frame, SHADOW};
-use crate::platform::overlay::{Palette, Rgb, SAMPLE_MS, Waveform, overlay_rect_sized};
+use super::overlay_draw::{self as drawing, Fonts, Frame, Picture, SHADOW};
+use super::spelling;
+use crate::platform::overlay::{Fade, Palette, Rgb, SAMPLE_MS, SLIDE, Waveform, overlay_rect_sized, slide_offset};
 pub use crate::platform::overlay::{RectI, overlay_height, overlay_rect, scale};
-use crate::platform::{Overlay, OverlaySink, OverlayView, Tone};
+use crate::platform::{Overlay, OverlaySink, OverlayView, PastedText, Tone};
 
 /// Posted by other threads when `Pending` has something new.
 const WM_APP_UPDATE: u32 = WM_APP + 1;
 const HIDE_TIMER: usize = 1;
 const RECORDING_TIMER: usize = 2;
 const SPIN_TIMER: usize = 3;
+const FADE_TIMER: usize = 4;
+/// Frame time while the panel appears or disappears.
+const FADE_MS: u32 = 10;
 /// Frame time and length of one turn of the progress ring.
 const SPIN_MS: u32 = 40;
 const SPIN_TURN_MS: u128 = 1100;
@@ -76,7 +80,7 @@ fn system_color(index: SYS_COLOR_INDEX) -> Rgb {
     (r, g, b)
 }
 
-/// "Show animations in Windows"; the progress ring stands still without it.
+/// "Show animations in Windows"; without it the progress ring stands still and the panel appears at once.
 fn animations_enabled() -> bool {
     let mut enabled = BOOL(1);
     // SAFETY: the out-pointer is a BOOL, as this action expects.
@@ -103,6 +107,8 @@ struct Pending {
     /// Some(Some(view)) = show, Some(None) = hide.
     view: Option<Option<OverlayView>>,
     position: Option<OverlayPosition>,
+    /// Misspelled words of a pasted text, found after it was shown.
+    misspelled: Option<(PastedText, Vec<String>)>,
     /// A WM_APP_UPDATE is already queued; do not post another (keeps level updates coalesced).
     posted: bool,
 }
@@ -115,6 +121,15 @@ struct Shared {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Pending> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(&self, hwnd: HWND, f: impl FnOnce(&mut Pending)) {
+        let mut pending = self.lock();
+        f(&mut pending);
+        if !pending.posted {
+            // SAFETY: plain FFI call; posting to a destroyed window just fails.
+            pending.posted = unsafe { PostMessageW(Some(hwnd), WM_APP_UPDATE, WPARAM(0), LPARAM(0)) }.is_ok();
+        }
     }
 }
 
@@ -157,12 +172,7 @@ impl WinOverlay {
     }
 
     fn update(&self, f: impl FnOnce(&mut Pending)) {
-        let mut pending = self.shared.lock();
-        f(&mut pending);
-        if !pending.posted {
-            // SAFETY: plain FFI call; posting to a destroyed window just fails.
-            pending.posted = unsafe { PostMessageW(Some(self.hwnd()), WM_APP_UPDATE, WPARAM(0), LPARAM(0)) }.is_ok();
-        }
+        self.shared.update(self.hwnd(), f);
     }
 }
 
@@ -198,8 +208,13 @@ impl Drop for WinOverlay {
 struct WinState {
     shared: Arc<Shared>,
     sink: OverlaySink,
-    /// The view on screen; None = hidden.
+    /// The view on screen; None = hidden or disappearing.
     view: Option<OverlayView>,
+    /// Words of the view's pasted text to underline.
+    misspelled: Vec<String>,
+    /// The last drawing, kept while the window is visible: a fade only moves and blends it.
+    picture: Option<Rc<Picture>>,
+    fade: Fade,
     position: OverlayPosition,
     /// Work area and scale of the monitor the overlay was opened on.
     work: RectI,
@@ -263,6 +278,9 @@ fn window_thread(
         shared,
         sink,
         view: None,
+        misspelled: Vec::new(),
+        picture: None,
+        fade: Fade::hidden(Instant::now()),
         position,
         work: RectI::default(),
         dpi: 96,
@@ -293,7 +311,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == HIDE_TIMER => {
-            hide_now(hwnd);
+            leave(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == FADE_TIMER => {
+            fade_step(hwnd);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == RECORDING_TIMER => {
@@ -337,7 +359,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             })
             .flatten();
             if let Some((action, sink)) = clicked {
-                hide_now(hwnd);
+                leave(hwnd);
                 call_guarded(|| sink(action));
             }
             LRESULT(0)
@@ -366,10 +388,10 @@ fn apply_pending(hwnd: HWND) {
     let Some(shared) = with_state(|s| Arc::clone(&s.shared)) else {
         return;
     };
-    let (view, position) = {
+    let (view, position, misspelled) = {
         let mut p = shared.lock();
         p.posted = false;
-        (p.view.take(), p.position.take())
+        (p.view.take(), p.position.take(), p.misspelled.take())
     };
     let moved = position.and_then(|pos| {
         with_state(|s| {
@@ -380,13 +402,36 @@ fn apply_pending(hwnd: HWND) {
     }) == Some(true);
     match view {
         Some(Some(view)) => show_view(hwnd, view, moved),
-        Some(None) => hide_now(hwnd),
+        Some(None) => leave(hwnd),
         None if moved && with_state(|s| s.view.is_some()) == Some(true) => {
             locate();
             render(hwnd);
         }
         None => {}
     }
+    if let Some((text, words)) = misspelled
+        && with_state(|s| {
+            let current = s.view.as_ref().is_some_and(|view| view.pasted.as_ref() == Some(&text));
+            if current {
+                s.misspelled = words;
+            }
+            current
+        }) == Some(true)
+    {
+        render(hwnd);
+    }
+}
+
+/// Looks up the pasted text off the window thread, so the panel appears without waiting for it.
+fn check_spelling(hwnd: HWND, pasted: PastedText) {
+    let Some(shared) = with_state(|s| Arc::clone(&s.shared)) else { return };
+    let hwnd = hwnd.0 as isize;
+    let _ = thread::Builder::new().name("opit-spelling".into()).spawn(move || {
+        let words = spelling::unknown_words(&pasted.text, &pasted.language, &pasted.terms);
+        if !words.is_empty() {
+            shared.update(HWND(hwnd as *mut _), |p| p.misspelled = Some((pasted, words)));
+        }
+    });
 }
 
 fn show_view(hwnd: HWND, view: OverlayView, force_place: bool) {
@@ -395,8 +440,10 @@ fn show_view(hwnd: HWND, view: OverlayView, force_place: bool) {
     let recording_session = view.recording.as_ref().map(|r| r.session);
     let spins = |v: &OverlayView| v.tone == Tone::Busy && v.level.is_none();
     let spinning = spins(&view);
+    let pasted = view.pasted.clone();
     let Some((previous, animate)) = with_state(|s| {
         s.waveform.set_recording(view.recording.as_ref());
+        s.misspelled.clear();
         (s.view.replace(view), s.animate)
     }) else {
         return;
@@ -429,6 +476,13 @@ fn show_view(hwnd: HWND, view: OverlayView, force_place: bool) {
     if previous.is_none() || force_place {
         locate();
     }
+    if previous.is_none() {
+        with_state(|s| s.fade.head(true, animate, Instant::now()));
+        if animate {
+            // SAFETY: timer call on our own window.
+            unsafe { SetTimer(Some(hwnd), FADE_TIMER, FADE_MS, None) };
+        }
+    }
     render(hwnd);
     if previous.is_none() {
         // SAFETY: plain FFI calls on our own window; its first picture is already set.
@@ -437,20 +491,56 @@ fn show_view(hwnd: HWND, view: OverlayView, force_place: bool) {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
+    if let Some(pasted) = pasted {
+        check_spelling(hwnd, pasted);
+    }
 }
 
-fn hide_now(hwnd: HWND) {
-    with_state(|s| {
+/// Ends the current view. The last picture fades out; it no longer takes clicks.
+fn leave(hwnd: HWND) {
+    let animate = with_state(|s| {
         s.view = None;
         s.waveform.clear();
-    });
-    // SAFETY: plain FFI calls on our own window.
+        let animate = s.animate && s.picture.is_some();
+        s.fade.head(false, animate, Instant::now());
+        animate
+    }) == Some(true);
+    // SAFETY: timer calls on our own window.
     unsafe {
         let _ = KillTimer(Some(hwnd), HIDE_TIMER);
         let _ = KillTimer(Some(hwnd), RECORDING_TIMER);
         let _ = KillTimer(Some(hwnd), SPIN_TIMER);
+    }
+    set_clickable(hwnd, false);
+    // SAFETY: timer call on our own window.
+    if animate && unsafe { SetTimer(Some(hwnd), FADE_TIMER, FADE_MS, None) } != 0 {
+        return;
+    }
+    hide_now(hwnd);
+}
+
+/// One frame of appearing or disappearing.
+fn fade_step(hwnd: HWND) {
+    let now = Instant::now();
+    let Some((done, leaving)) = with_state(|s| (s.fade.done(now), s.view.is_none())) else { return };
+    if done && leaving {
+        hide_now(hwnd);
+        return;
+    }
+    if done {
+        // SAFETY: timer call on our own window.
+        let _ = unsafe { KillTimer(Some(hwnd), FADE_TIMER) };
+    }
+    present(hwnd);
+}
+
+fn hide_now(hwnd: HWND) {
+    // SAFETY: plain FFI calls on our own window.
+    unsafe {
+        let _ = KillTimer(Some(hwnd), FADE_TIMER);
         let _ = ShowWindow(hwnd, SW_HIDE);
     }
+    with_state(|s| s.picture = None);
 }
 
 fn refresh_palette(hwnd: HWND) {
@@ -495,8 +585,7 @@ fn locate() {
     }
 }
 
-/// Draws the current view and hands picture, size and position to the window in one step, so it
-/// neither flickers nor shows a half-resized panel. Does nothing while hidden.
+/// Draws the current view and puts it on screen. Does nothing while hidden or disappearing.
 fn render(hwnd: HWND) {
     let snapshot = with_state(|s| {
         let view = s.view.clone()?;
@@ -510,21 +599,34 @@ fn render(hwnd: HWND) {
             waveform: s.waveform.iter().copied().collect(),
             palette: s.palette,
             spin: s.animate.then_some(turn),
+            misspelled: s.misspelled.clone(),
         };
-        Some((frame, fonts, s.work, s.position))
+        Some((frame, fonts))
     })
     .flatten();
-    let Some((frame, fonts, work, position)) = snapshot else { return };
+    let Some((frame, fonts)) = snapshot else { return };
     let Some(picture) = drawing::draw(&frame, &fonts) else { return };
-    let margin = scale(SHADOW, fonts.dpi);
+    with_state(|s| s.picture = Some(Rc::new(picture)));
+    present(hwnd);
+}
+
+/// Hands picture, size, position and opacity to the window in one step, so it neither flickers nor
+/// shows a half-resized panel.
+fn present(hwnd: HWND) {
+    let snapshot =
+        with_state(|s| Some((Rc::clone(s.picture.as_ref()?), s.work, s.position, s.dpi, s.fade.value(Instant::now()))))
+            .flatten();
+    let Some((picture, work, position, dpi, shown)) = snapshot else { return };
+    let margin = scale(SHADOW, dpi);
     let (w, h) = (picture.width - 2 * margin, picture.height - 2 * margin);
-    let panel = overlay_rect_sized(work, position, fonts.dpi, w, h);
-    let origin = POINT { x: panel.left - margin, y: panel.top - margin };
+    let panel = overlay_rect_sized(work, position, dpi, w, h);
+    let (dx, dy) = slide_offset(position, scale(SLIDE, dpi), shown);
+    let origin = POINT { x: panel.left - margin + dx, y: panel.top - margin + dy };
     let size = SIZE { cx: picture.width, cy: picture.height };
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
-        SourceConstantAlpha: 255,
+        SourceConstantAlpha: (shown.clamp(0.0, 1.0) * 255.0).round() as u8,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
     // SAFETY: the picture's DC and all pointed-to values outlive the call; no state borrow is held.
@@ -563,6 +665,7 @@ mod tests {
             let level = ((i as f32) * 0.45).sin().abs();
             overlay.show(OverlayView {
                 live_text: None,
+                pasted: None,
                 tone: Tone::Neutral,
                 text: "Listening…".into(),
                 detail: String::new(),
@@ -575,6 +678,7 @@ mod tests {
         }
         overlay.show(OverlayView {
             live_text: None,
+            pasted: None,
             tone: Tone::Error,
             text: "The API key was rejected by the provider".into(),
             detail: String::new(),
@@ -599,6 +703,7 @@ mod tests {
         let overlay = WinOverlay::new(OverlayPosition::TopCenter, Arc::new(|_| {})).unwrap();
         overlay.show(OverlayView {
             live_text: None,
+            pasted: None,
             tone: Tone::Success,
             text: "Pasted".into(),
             detail: String::new(),
@@ -609,7 +714,39 @@ mod tests {
         });
         thread::sleep(Duration::from_millis(150));
         assert!(visible(&overlay));
+        thread::sleep(Duration::from_millis(700));
+        assert!(!visible(&overlay));
+    }
+
+    /// The window outlives a hide by its fade, and a show during that fade brings it back for good.
+    #[test]
+    #[ignore = "opens a real window on the desktop"]
+    fn overlay_fades_and_returns() {
+        if !animations_enabled() {
+            return;
+        }
+        let overlay = WinOverlay::new(OverlayPosition::RightCenter, Arc::new(|_| {})).unwrap();
+        let view = || OverlayView {
+            live_text: None,
+            pasted: None,
+            tone: Tone::Success,
+            text: "Pasted".into(),
+            detail: String::new(),
+            level: None,
+            recording: None,
+            button: None,
+            hide_after: None,
+        };
+        overlay.show(view());
+        thread::sleep(Duration::from_millis(400));
+        overlay.hide();
+        thread::sleep(Duration::from_millis(50));
+        assert!(visible(&overlay));
+        overlay.show(view());
         thread::sleep(Duration::from_millis(500));
+        assert!(visible(&overlay));
+        overlay.hide();
+        thread::sleep(Duration::from_millis(400));
         assert!(!visible(&overlay));
     }
 
@@ -643,6 +780,7 @@ mod tests {
         .unwrap();
         let view = |button: Option<OverlayButton>| OverlayView {
             live_text: None,
+            pasted: None,
             tone: Tone::Warning,
             text: "Nothing was heard".into(),
             detail: String::new(),
@@ -663,7 +801,7 @@ mod tests {
         // SAFETY: plain FFI call.
         unsafe { PostMessageW(Some(overlay.hwnd()), WM_LBUTTONUP, WPARAM(0), inside) }.unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)), Ok(OverlayAction::Retry));
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(400));
         assert!(!visible(&overlay));
         overlay.show(view(None));
         thread::sleep(Duration::from_millis(150));

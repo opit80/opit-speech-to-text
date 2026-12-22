@@ -3,8 +3,8 @@ export type Route = (typeof ROUTES)[number];
 
 /** Settings pages, each with the page its back link leads to (null: the category list). */
 export const SECTION_PARENTS = {
-  shortcuts: null, recording: null, service: null, insertion: null, history: null, general: null,
-  styles: "service", ask: "service", apps: "insertion", usage: "history",
+  shortcuts: null, recording: null, service: null, styles: null, ask: null, insertion: null, history: null, general: null,
+  apps: "insertion", usage: "history",
 } as const;
 export type SettingsSection = keyof typeof SECTION_PARENTS;
 

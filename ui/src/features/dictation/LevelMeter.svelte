@@ -10,6 +10,6 @@
 </div>
 
 <style>
-  .meter { width: 100%; height: 8px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+  .meter { width: 100%; height: 8px; border-radius: var(--radius-sm); background: var(--control); overflow: hidden; }
   .fill { height: 100%; background: var(--accent); transition: width 80ms linear; }
 </style>

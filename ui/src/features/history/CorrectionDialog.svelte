@@ -127,7 +127,7 @@
 
 <Dialog bind:open title={t("correction.title")}>
   <div class="stack">
-    <Field label={t("correction.wrong")} info={t("correction.hint")}>
+    <Field label={t("correction.wrong")}>
       {#snippet children(id, describedBy)}
         <input {id} type="text" bind:value={wrong} disabled={saveBusy} aria-describedby={describedBy} />
       {/snippet}

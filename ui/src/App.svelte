@@ -1,12 +1,13 @@
 <script lang="ts">
   import { app, errorText, hotkeyErrorText, initApp, t } from "./lib/state/app.svelte";
-  import { navigate, router } from "./lib/navigation/router.svelte";
+  import { leavePage, leaving, navigate, router, stayOnPage } from "./lib/navigation/router.svelte";
   import type { Route } from "./lib/navigation/route";
   import type { MessageKey } from "./lib/i18n";
   import { api } from "./lib/bridge/api";
   import Banner from "./lib/components/Banner.svelte";
   import Button from "./lib/components/Button.svelte";
-  import Icon from "./lib/components/Icon.svelte";
+  import Icon, { type IconName } from "./lib/components/Icon.svelte";
+  import Dialog from "./lib/components/Dialog.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
   import { bannerVersion } from "./features/updates/update";
   import UpdateInstallButton from "./features/updates/UpdateInstallButton.svelte";
@@ -16,13 +17,14 @@
   import Settings from "./features/settings/Settings.svelte";
   import Setup from "./features/setup/Setup.svelte";
   import Files from "./features/files/Files.svelte";
+  import { watchPointer } from "./lib/utils/pointer";
   import { watchTheme } from "./lib/utils/theme";
 
 
-  const NAV: { route: Route; icon: "mic" | "files" | "rules" | "settings" }[] = [
+  const NAV: { route: Route; icon: IconName }[] = [
     { route: "home", icon: "mic" },
     { route: "files", icon: "files" },
-    { route: "rules", icon: "rules" },
+    { route: "rules", icon: "book" },
     { route: "settings", icon: "settings" },
   ];
 
@@ -52,6 +54,8 @@
   let resumeError = $state<string | null>(null);
 
   $effect(() => watchTheme(app.config?.ui.theme ?? "system"));
+
+  $effect(() => watchPointer());
 
   async function resumeHotkey() {
     resumeBusy = true;
@@ -94,16 +98,15 @@
 {:else}
   <div class="shell">
     <nav aria-label={t("nav.main")}>
-      <div class="brand">{t("app.name")}</div>
+      <div class="brand"><Icon name="logo" size={20} />{t("app.name")}</div>
       <div class="links">
         <span class="marker" class:end={router.route === "settings"} aria-hidden="true" style:--index={navIndex}></span>
         {#each NAV as item (item.route)}
           <a href={`#/${item.route}`} aria-label={t(navKey(item.route))} title={t(navKey(item.route))} aria-current={router.route === item.route ? "page" : undefined}>
-            <Icon name={item.icon} /><span class="nav-label">{t(navKey(item.route))}</span>
+            <Icon name={item.icon} size={20} /><span class="nav-label">{t(navKey(item.route))}</span>
           </a>
         {/each}
       </div>
-      <div class="version muted">v{app.info?.version}</div>
     </nav>
     <main bind:this={page}>
       {#if app.notices.length || app.hotkey.pending || app.hotkey.error || app.hotkey.paused || resumeError || updateVersion || installing}
@@ -151,23 +154,29 @@
     </main>
   </div>
 {/if}
+<Dialog bind:open={() => leaving.target !== null, (open) => { if (!open) stayOnPage(); }} title={t("common.leave_title")}>
+  <p>{t("common.leave_body")}</p>
+  {#snippet actions()}
+    <Button onclick={stayOnPage}>{t("common.leave_stay")}</Button>
+    <Button variant="danger" onclick={leavePage}>{t("common.leave_discard")}</Button>
+  {/snippet}
+</Dialog>
 <Toasts />
 
 <style>
   .shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); height: 100vh; }
   nav { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; }
-  .brand { font-weight: 600; padding: var(--space-3) var(--space-2) var(--space-5); }
+  .brand { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; font-size: var(--text-sm); font-weight: 600; padding: var(--space-3) var(--space-2) var(--space-5); }
   .links { --link-height: 36px; --link-gap: var(--space-1); display: flex; flex-direction: column; flex: 1 0 auto; gap: var(--link-gap); position: relative; }
   /* One marker slides between the links instead of each link drawing its own. */
-  .marker { position: absolute; left: 0; right: 0; top: calc(var(--index) * (var(--link-height) + var(--link-gap))); height: var(--link-height); background: var(--surface-2); border-radius: var(--radius-sm); transition: top var(--motion-slow) var(--ease-out); }
+  .marker { position: absolute; left: 0; right: 0; top: calc(var(--index) * (var(--link-height) + var(--link-gap))); height: var(--link-height); background: var(--control); border-radius: var(--radius-sm); transition: top var(--motion-slow) var(--ease-out); }
   /* Settings sits at the bottom of the sidebar, whatever the window height. */
   .marker.end { top: calc(100% - var(--link-height)); }
   a { display: flex; align-items: center; gap: var(--space-3); height: var(--link-height); flex-shrink: 0; color: var(--text); text-decoration: none; padding: 0 var(--space-3); border-radius: var(--radius-sm); position: relative; transition: background-color var(--motion-fast) var(--ease-out); }
-  a:hover { background: var(--surface-2); }
+  a:hover { background: var(--control); }
   a[aria-current="page"] { font-weight: 600; background: transparent; }
   .marker::before { content: ""; position: absolute; left: 0; top: calc(50% - 10px); width: 3px; height: 20px; background: var(--accent); border-radius: var(--radius-sm); }
   a[href="#/settings"] { margin-top: auto; }
-  .version { padding: var(--space-1) var(--space-3); font-size: var(--text-sm); }
   /* Positioned, so visually hidden labels far down a page never give the window a second scrollbar. */
   main { position: relative; padding: var(--space-5); overflow-y: auto; min-width: 0; }
   /* Pages only animate in: the previous one is gone at once, so two are never stacked. */
@@ -180,7 +189,7 @@
     nav { padding: var(--space-4) var(--space-2); gap: var(--space-2); }
     .links { --link-height: 40px; --link-gap: var(--space-2); }
     nav a { justify-content: center; padding: 0; }
-    .nav-label, .brand, .version { display: none; }
+    .nav-label, .brand { display: none; }
     main { padding: var(--space-4); }
   }
 </style>

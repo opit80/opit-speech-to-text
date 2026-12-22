@@ -1054,6 +1054,7 @@ struct FakeEvents {
     settings: SettingsHandle,
     style_saves: Mutex<Vec<String>>,
     tx: mpsc::UnboundedSender<DictationStatus>,
+    progress: Mutex<Vec<RecordingProgress>>,
     history: Mutex<Vec<i64>>,
     settings_opened: AtomicUsize,
 }
@@ -1080,6 +1081,10 @@ impl UiEvents for FakeEvents {
     }
     fn status_changed(&self, status: &DictationStatus) {
         let _ = self.tx.send(status.clone());
+    }
+
+    fn recording_progress(&self, progress: RecordingProgress) {
+        self.progress.lock().unwrap().push(progress);
     }
 
     fn history_added(&self, id: i64) {
@@ -1414,6 +1419,7 @@ fn harness_with_delivery_gate(config: AppConfig, gate: Option<Arc<TranscriptionD
         settings: settings.clone(),
         style_saves: Mutex::default(),
         tx,
+        progress: Mutex::default(),
         history: Mutex::default(),
         settings_opened: AtomicUsize::new(0),
     });
@@ -1787,6 +1793,11 @@ async fn toggle_records_transcribes_pastes_and_saves() {
     let done = h.overlay.last();
     assert_eq!(done.tone, Tone::Success);
     assert!(done.text.starts_with("Pasted ("), "{}", done.text);
+    let pasted = done.pasted.unwrap();
+    assert_eq!((pasted.text.as_str(), pasted.language.as_str()), ("Claude Code'u aç", "tr"));
+    assert!(pasted.terms.iter().any(|term| term == "Claude Code"), "{:?}", pasted.terms);
+    assert_eq!(done.hide_after, Some(Duration::from_millis(2_000 + 16 * 45)));
+    assert_eq!(super::delivery::pasted_hide(&"a".repeat(5_000)), Duration::from_secs(10));
     assert!(!h.hotkey.escape_captured());
     assert_eq!((h.mic.finished.load(SeqCst), h.providers.warmups.load(SeqCst)), (1, 1));
     assert_eq!(h.handle.status(), DictationStatus::default());
@@ -1911,6 +1922,7 @@ async fn microphone_failure_during_recording_is_an_error() {
     let error = h.overlay.last();
     assert_eq!((error.tone, error.button.is_none()), (Tone::Error, true));
     assert!(h.overlay.views.lock().unwrap().iter().any(|v| v.level.is_some_and(|l| l > 0.0)), "level meter moved");
+    assert!(h.events.progress.lock().unwrap().iter().any(|p| p.level > 0.0), "the window gets the level");
 }
 
 #[tokio::test]
@@ -2440,6 +2452,9 @@ async fn pause_discards_samples_freezes_meter_and_excludes_paused_time_from_limi
     h.mic.emit(CaptureEvent::Level(0.9));
     h.settle().await;
     assert_eq!(h.overlay.last(), frozen);
+    let shown = *h.events.progress.lock().unwrap().last().unwrap();
+    assert_eq!((shown.level, shown.elapsed_ms), (0.0, 4_000), "the window shows the paused recording too");
+    assert_eq!(shown.max_ms, 10_000);
     tokio::time::advance(Duration::from_secs(30)).await;
     h.settle().await;
     assert_eq!(h.mic.finished.load(SeqCst), 0);

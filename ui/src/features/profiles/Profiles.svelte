@@ -46,13 +46,13 @@
     const local = profile.provider === "local_whisper";
     const label = isNew && !profile.id ? t("services.custom") : local && isNew ? t("profiles.preset.local") : profile.name;
     if (isNew) {
-      return { value: key, label, note: t(local ? "services.on_device" : profile.id === "elevenlabs" ? "services.recommended" : profile.id ? "services.key_needed" : "profiles.provider.openai") };
+      return { value: key, label };
     }
     const noKey = !!profile.api_key_ref && keyState[profile.api_key_ref] === false;
     const active = key === activeId;
     const state = t(noKey ? "services.key_needed" : active ? "services.in_use" : "services.ready");
     return {
-      value: key, label, tone: noKey ? "warning" : active ? "success" : undefined,
+      value: key, label, active, tone: noKey ? "warning" : active ? "success" : undefined,
       note: liveText && supportsLiveText(profile.provider) ? `${state} · ${t("profiles.live_badge")}` : state,
     };
   }
