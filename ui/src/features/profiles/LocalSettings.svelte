@@ -6,6 +6,7 @@
   import type { LocalConfig, LocalState } from "../../lib/bridge/types";
   import type { MessageKey } from "../../lib/i18n";
   import { localInteger, localStatus } from "./local";
+  import { rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
@@ -90,7 +91,7 @@
       <Button disabled={busy || !!snapshot?.progress} onclick={() => void run(config.build, buildInstalled)}>{t(buildInstalled ? "local.delete_build" : "local.download_build")}</Button>
     </div>
     {#if snapshot?.progress}
-      <div class="stack" role="status">
+      <div class="stack" role="status" in:rise>
         <label for="local-download">{t("local.progress",{file:snapshot.progress.id,received:size(snapshot.progress.received),total:size(snapshot.progress.total)})}</label>
         <progress id="local-download" max={snapshot.progress.total} value={snapshot.progress.received}></progress>
         <Button onclick={() => void cancel()}>{t("common.cancel")}</Button>
@@ -118,7 +119,7 @@
 </section>
 
 <style>
-  progress { width: 100%; accent-color: var(--accent); }
+  progress { width: 100%; }
   .advanced { padding-top: var(--space-3); }
   .path { overflow-wrap: anywhere; }
   summary { cursor: pointer; }

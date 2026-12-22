@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import { t } from "../state/app.svelte";
+  import { ancestorsSettled } from "../utils/motion";
   import { placeTooltip, type TooltipPlacement } from "../utils/tooltip";
   import Icon from "./Icon.svelte";
 
@@ -45,6 +46,7 @@
   /** Fixed positioning keeps the box out of scroll containers' and dialogs' clipping. */
   async function place() {
     await tick();
+    if (wrapper) await ancestorsSettled(wrapper);
     if (!open || !wrapper || !tip) return;
     const size = tip.getBoundingClientRect();
     placement = placeTooltip(wrapper.getBoundingClientRect(), { width: size.width, height: size.height },
@@ -118,9 +120,9 @@
 
 <style>
   .infotip { display: inline-flex; align-items: center; gap: var(--space-1); width: fit-content; max-width: 100%; }
-  .cue { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; margin: -4px 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); cursor: help; }
+  .cue { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; margin: -4px 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); cursor: help; transition: color var(--motion-fast) var(--ease-out); }
   .infotip:hover .cue, .cue:focus-visible { color: var(--accent); }
   .tip { position: fixed; left: 0; top: 0; z-index: 1000; width: max-content; max-width: min(22rem, calc(100vw - 16px)); padding: var(--space-2) var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); font: 400 var(--text-sm) / 1.45 var(--font); letter-spacing: normal; text-align: left; text-transform: none; white-space: normal; overflow-wrap: break-word; cursor: default; visibility: hidden; }
-  .tip.placed { visibility: visible; }
+  .tip.placed { visibility: visible; animation: fade-in var(--motion-fast) var(--ease-out); }
   .tip[hidden] { display: none; }
 </style>

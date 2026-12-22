@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { t } from "../state/app.svelte";
   import { searchItems, type SearchItem } from "../utils/search";
+  import { hold } from "../utils/motion";
   import Button from "./Button.svelte";
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
@@ -51,7 +52,7 @@
     autocomplete="off" spellcheck="false" onkeydown={searchKey} />
   <p class="visually-hidden" role="status">{t("picker.count", { count: found.length })}</p>
   {#if open}
-    <ul bind:this={list}>
+    <ul bind:this={list} out:hold>
       {#each found as item (item.value)}
         <li>
           <button type="button" aria-current={item.value === value} aria-disabled={!!item.unavailable} onclick={() => pick(item)}>
@@ -74,7 +75,7 @@
   input { width: 100%; }
   ul { height: min(420px, 50vh); margin: var(--space-3) 0 0; padding: 0; overflow-y: auto; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); }
   li + li { border-top: 1px solid var(--border); }
-  button { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 40px; padding: var(--space-2) var(--space-3); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  button { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 40px; padding: var(--space-2) var(--space-3); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out); }
   button:hover { background: var(--surface-2); }
   button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   button[aria-current="true"] { background: var(--info-bg); }

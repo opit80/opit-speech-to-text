@@ -3,6 +3,7 @@
   import { t } from "../../lib/state/app.svelte";
   import { ruleCorrections } from "./rules";
   import type { Replacement, RulePack } from "../../lib/bridge/types";
+  import { leave, rise, shift } from "../../lib/utils/motion";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
   import Icon from "../../lib/components/Icon.svelte";
@@ -110,7 +111,7 @@
     {#if terms.length}
       <ul class="chips">
         {#each terms as row (row.id)}
-          <li class="chip"><span>{row.text}</span>
+          <li class="chip" in:rise out:leave animate:shift><span>{row.text}</span>
             <button type="button" aria-label={t("rules.remove_term", { term: row.text })} title={t("common.remove")} onclick={() => void removeTerm(row.id)}><Icon name="x" size={12} /></button>
           </li>
         {/each}
@@ -130,7 +131,7 @@
     <ul class="corrections">
       {#each corrections as row (row.id)}
         {@const open = openCorrection === row.id}
-        <li>
+        <li in:rise out:leave animate:shift>
           <div class="correction-line">
             <span class="pair"><span class="muted">{row.variants.map((v) => v.text.trim()).filter(Boolean).join(", ") || "…"}</span> → <strong>{row.canonical || "…"}</strong></span>
             <Button variant="ghost" aria-expanded={open} aria-label={t(open ? "rules.close_named" : "rules.edit_named", { name: row.canonical || "…" })}
@@ -139,12 +140,12 @@
               onclick={() => { corrections = corrections.filter((item) => item.id !== row.id); changed(); }}><Icon name="trash" /></Button>
           </div>
           {#if open}
-            <div id={`correction-${row.id}`} class="correction-editor stack" role="group" aria-label={row.canonical || t("rules.corrections")}>
+            <div id={`correction-${row.id}`} class="correction-editor stack" in:rise role="group" aria-label={row.canonical || t("rules.corrections")}>
               <Field label={t("rules.correct")}>
                 {#snippet children(id)}<input {id} type="text" bind:value={row.canonical} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
               </Field>
               {#each row.variants as variant, index (variant.id)}
-                <div class="edit-row">
+                <div class="edit-row" in:rise out:leave animate:shift>
                   <Field label={t("rules.variant", { n: index + 1 })}>
                     {#snippet children(id)}<input {id} type="text" data-variant={variant.id} bind:value={variant.text} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
                   </Field>
@@ -167,7 +168,7 @@
   <section class="stack" aria-label={t("rules.replacements")}>
     <h3>{t("rules.replacements")}</h3>
     {#each replacements as row, index (row.id)}
-      <div class="replacement-row stack">
+      <div class="replacement-row stack" in:rise out:leave animate:shift>
         <div class="edit-row">
           <Field label={t("rules.from")}>
             {#snippet children(id)}<input {id} type="text" bind:value={row.from} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
@@ -193,7 +194,7 @@
   <section class="stack" aria-label={t("rules.hallucinations")}>
     <h3><InfoTip text={t("rules.hallucinations_hint")}>{t("rules.hallucinations")}</InfoTip></h3>
     {#each hallucinations as row (row.id)}
-      <div class="edit-row">
+      <div class="edit-row" in:rise out:leave animate:shift>
         <Field label={t("rules.hallucinations")}>
           {#snippet children(id)}<input {id} type="text" bind:value={row.text} onchange={changed} onkeydown={commitOnEnter} />{/snippet}
         </Field>
@@ -214,7 +215,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; padding-left: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
   .chip span { min-width: 0; overflow-wrap: anywhere; }
-  .chip button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
+  .chip button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: color var(--motion-fast) var(--ease-out); }
   .chip button:hover { color: var(--danger); }
   .add-term { display: flex; gap: var(--space-2); }
   .add-term input { flex: 1; min-width: 0; }

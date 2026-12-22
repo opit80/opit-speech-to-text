@@ -15,9 +15,9 @@
 
 <style>
   .badge { display: inline-flex; align-items: center; gap: var(--space-2); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); transition: background-color var(--motion) var(--ease-out); }
   .idle .dot { background: var(--success); }
-  .recording .dot { background: var(--danger); animation: pulse 1.4s ease-in-out infinite; }
+  .recording .dot { background: var(--danger); animation: pulse var(--motion-pulse) ease-in-out infinite; }
   .paused .dot { animation: none; }
   .asking .dot, .cleaning .dot, .transcribing .dot, .pasting .dot { background: var(--accent); }
   .error .dot { background: var(--danger); }

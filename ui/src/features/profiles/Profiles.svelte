@@ -238,4 +238,6 @@
 
 <style>
   .service { gap: var(--space-4); }
+  /* Runs each time a form stops being hidden, not when a save restarts it. */
+  .service > [data-shown] { animation: rise-in var(--motion) var(--ease-out); }
 </style>

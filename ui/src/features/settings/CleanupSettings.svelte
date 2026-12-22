@@ -5,6 +5,7 @@
   import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupService, cleanupServices, cleanupShowsConnection, cleanupValid, hasBlank, withCleanupService, withLiveStyles, type CleanupService } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
   import type { CleanupConfig, CleanupTestResult } from "../../lib/bridge/types";
+  import { rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
@@ -298,7 +299,7 @@
     {#if !valid && dirty && draft.model.trim() && !hasBlank(draft.base_url)}<Banner tone="warning">{t(insecureEndpoint ? "error.kind.insecure_endpoint" : "cleanup.invalid")}</Banner>{/if}
     {#if error}<Banner tone="error">{error}</Banner>{/if}
     {#if result && !skipped && resultFor === signature && !keyInput}
-      <div class="result" role="status">
+      <div class="result" role="status" in:rise>
         <p class="connected"><Icon name="check" />{t("cleanup.tested_style", { style: result.style })}</p>
         <dl>
           <div><dt>{t("cleanup.before")}</dt><dd class="muted">{result.before}</dd></div>

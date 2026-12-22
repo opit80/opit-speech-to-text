@@ -15,6 +15,7 @@
   import { api } from "../../lib/bridge/api";
   import { app, checkForUpdates, errorText, loadStyleDefaults, saveConfig, t } from "../../lib/state/app.svelte";
   import type { MessageKey } from "../../lib/i18n";
+  import { reveal, rise } from "../../lib/utils/motion";
   import { toast } from "../../lib/state/toast.svelte";
   import type { AppConfig, HotkeyMode, MediaMode, OverlayPosition, PasteAfter, PasteMethod, Theme, TranslateLanguage } from "../../lib/bridge/types";
   import { duckPercentRange, parseNumberInput } from "../../lib/utils/number-input";
@@ -377,7 +378,7 @@
 </script>
 
 {#snippet fieldError(field: string)}
-  {#if errors[field]}<p class="error" role="alert">{errors[field]}</p>{/if}
+  {#if errors[field]}<p class="error" role="alert" transition:reveal>{errors[field]}</p>{/if}
 {/snippet}
 
 {#snippet numberInput(field: string, label: string, info: string | undefined, min: number, max: number, step: number, disabled: boolean, read: (c: AppConfig) => number, write: (c: AppConfig, n: number) => void)}
@@ -396,10 +397,11 @@
 {/snippet}
 
 <div bind:this={root}>
+  <!-- Each settings page enters like a page of its own; the one before it is gone at once. -->
   {#key section}
+  <div in:rise>
     <PageHeader title={section ? t(titles[section]) : t("settings.title")} info={section === "usage" ? t("usage.retained_note") : section === "ask" ? t("ask.description") : undefined}
       back={section ? { href: routeHash("settings", parent), label: t("settings.back_to", { page: t(parent ? titles[parent] : "settings.title") }) } : undefined} />
-  {/key}
   {#if config && view && summaries}
     {#if section === null}
       <div class="card links">
@@ -640,6 +642,8 @@
     </div>
     {/if}
   {/if}
+  </div>
+  {/key}
 </div>
 
 <Dialog bind:open={clearOpen} title={t("history.clear_title")}>

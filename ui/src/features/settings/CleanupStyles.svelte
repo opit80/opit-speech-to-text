@@ -8,6 +8,7 @@
     defaultStylePrompt, deleteStyle, isBuiltinStyle, newStyle, newStyleId, prepareStyle, styleDisplayName, styleProblem,
     upsertStyle, type StyleProblem,
   } from "../dictation/styles";
+  import { hold, leave, rise, shift } from "../../lib/utils/motion";
   import { toast } from "../../lib/state/toast.svelte";
   import type { AppConfig, CleanupStyle } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -150,7 +151,7 @@
     <ul>
       {#each styles as style (style.id)}
         {@const name = nameOf(style)}
-        <li>
+        <li in:rise out:leave animate:shift>
           <span class="name">{name}</span>
           <span class="meta muted">
             {#if style.hotkey.length}<span>{formatCombo(style.hotkey, app.lang, app.capabilities?.platform)}</span>{/if}
@@ -180,7 +181,7 @@
 <!-- Escape while saving would hide the outcome (and a save error): keep the dialog open until it ends. -->
 <Dialog bind:open={editOpen} title={editTitle} onclose={() => { if (saving) editOpen = true; else draft = null; }}>
   {#if draft}
-    <form use:revealFieldErrors id={formId} class="stack" novalidate onsubmit={(e) => { e.preventDefault(); void saveStyle(); }}>
+    <form use:revealFieldErrors id={formId} class="stack" out:hold novalidate onsubmit={(e) => { e.preventDefault(); void saveStyle(); }}>
       <fieldset class="stack" disabled={saving}>
         <Field label={t("styles.name")} error={problem === "name" ? t("styles.name_required") : null}>
           {#snippet children(id, describedBy)}<input {id} bind:value={draft!.name} aria-describedby={describedBy}
@@ -231,7 +232,7 @@
 
 <Dialog bind:open={deleteOpen} title={t("styles.delete_title")} onclose={() => { if (deleteBusy) deleteOpen = true; else deleting = null; }}>
   <div class="stack">
-    {#if deleting}<p>{t("styles.delete_body", { name: nameOf(deleting), fallback: fallbackName })}</p>{/if}
+    {#if deleting}<p out:hold>{t("styles.delete_body", { name: nameOf(deleting), fallback: fallbackName })}</p>{/if}
     {#if deleteError}<Banner tone="error">{deleteError}</Banner>{/if}
   </div>
   {#snippet actions()}

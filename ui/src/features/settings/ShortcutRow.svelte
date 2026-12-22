@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, t } from "../../lib/state/app.svelte";
   import type { HotkeyTarget } from "../../lib/bridge/types";
+  import { reveal, rise } from "../../lib/utils/motion";
   import Button from "../../lib/components/Button.svelte";
   import InfoTip from "../../lib/components/InfoTip.svelte";
   import { formatCombo } from "../dictation/hotkey";
@@ -43,11 +44,11 @@
     </span>
   </div>
   {#if open}
-    <div class="editor stack" role="group" aria-labelledby={`${id}-name`}>
+    <div class="editor stack" in:rise role="group" aria-labelledby={`${id}-name`}>
       <HotkeyInput {keys} {target} {optional} autoCapture clearLabel={t("settings.shortcut_off")} onchange={change} />
     </div>
   {/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="error" role="alert" transition:reveal>{error}</p>{/if}
 </li>
 
 <style>

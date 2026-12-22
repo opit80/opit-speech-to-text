@@ -23,7 +23,7 @@
 </a>
 
 <style>
-  a { display: flex; align-items: center; gap: var(--space-4); min-height: 56px; padding: var(--space-2) var(--space-4); color: var(--text); text-decoration: none; }
+  a { display: flex; align-items: center; gap: var(--space-4); min-height: 56px; padding: var(--space-2) var(--space-4); color: var(--text); text-decoration: none; transition: background-color var(--motion-fast) var(--ease-out); }
   a:hover { background: var(--surface-2); }
   a:focus-visible { outline-offset: -2px; border-radius: var(--radius); }
   a :global(svg) { color: var(--text-muted); }

@@ -7,6 +7,7 @@
   import { app, errorText, loadStyleDefaults, t } from "../../lib/state/app.svelte";
   import { onHistoryAdded, onHistoryUpdated } from "../../lib/bridge/events";
   import { formatClock, formatDay, formatSeconds, formatTime } from "../../lib/utils/format";
+  import { reveal, rise } from "../../lib/utils/motion";
   import { expandToWords } from "./selection";
   import { groupByDay, HISTORY_PAGE, refreshHistory, refreshWindow, sameList } from "./history";
   import { canEditRow, canLearnFrom, editIssue, editorRows, type EditIssue } from "./learning";
@@ -376,13 +377,14 @@
       {#if listBusy && !rows.length}<p class="muted" role="status">{t("common.loading")}</p>
       {:else if !rows.length && !listError}<p class="muted">{query ? t("history.no_results", { query }) : t("home.empty")}</p>{/if}
       {#each days as day (day.key)}
-      <section class="day" aria-labelledby={`day-${day.key}`}>
+      <section class="day" in:rise out:reveal={{ when: rows.length > 0 }} aria-labelledby={`day-${day.key}`}>
       <h2 id={`day-${day.key}`}>{formatDay(day.at, app.lang)}</h2>
       <ul>
         {#each day.rows as row (row.id)}
           {@const original = originalOf(row)}
           {@const open = openId === row.id || editingId === row.id}
-          <li>
+          <!-- Rows open and close their own space, so the days below move along with them. -->
+          <li transition:reveal>
             <div class="summary">
               <button type="button" class="toggle" aria-expanded={open} aria-controls={`row-${row.id}`}
                 disabled={editingId === row.id} onclick={() => {
@@ -409,9 +411,9 @@
               {/if}
             </div>
             {#if open}
-            <div class="details" id={`row-${row.id}`}>
+            <div class="details" id={`row-${row.id}`} transition:reveal>
             {#if editingId === row.id}
-            <form class="stack" onsubmit={(event) => { event.preventDefault(); void saveEdit(); }}>
+            <form class="stack" in:rise onsubmit={(event) => { event.preventDefault(); void saveEdit(); }}>
               <Field label={t("history.transcript")} info={t("history.edit_hint")} error={editError}>
                 {#snippet children(id, describedBy)}
                   <textarea {id} bind:this={editInput} bind:value={editDraft} rows={editorRows(editDraft)} spellcheck="false"

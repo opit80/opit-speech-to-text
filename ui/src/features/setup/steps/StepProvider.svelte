@@ -6,6 +6,7 @@
   import { newProfileKeyRef, presetProfile, profileKeyNonce, profileProblems, uniqueProfileId, type ProfileProblem } from "../../profiles/profiles";
   import { toast } from "../../../lib/state/toast.svelte";
   import type { Profile } from "../../../lib/bridge/types";
+  import { rise } from "../../../lib/utils/motion";
   import Banner from "../../../lib/components/Banner.svelte";
   import Button from "../../../lib/components/Button.svelte";
   import Field from "../../../lib/components/Field.svelte";
@@ -356,8 +357,8 @@
   <Button busy={testBusy} disabled={!profile || saving} onclick={() => void testConnection()}>
     {t("profiles.test")}
   </Button>
-  {#if testResult === "ok"}<p class="connected" role="status"><Icon name="check" />{t("profiles.connected")}</p>{/if}
-  {#if testResult === "failed" && testError}<p class="failed" role="alert">{testError}</p>{/if}
+  {#if testResult === "ok"}<p class="connected" role="status" in:rise><Icon name="check" />{t("profiles.connected")}</p>{/if}
+  {#if testResult === "failed" && testError}<p class="failed" role="alert" in:rise>{testError}</p>{/if}
 </div>
 {#if testResult === "failed"}
   <Switch label={t("setup.provider.continue_anyway")} bind:checked={continueAnyway} disabled={saving} />

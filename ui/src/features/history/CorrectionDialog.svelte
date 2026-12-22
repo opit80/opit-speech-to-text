@@ -4,6 +4,7 @@
   import { errorText, t } from "../../lib/state/app.svelte";
   import { toast } from "../../lib/state/toast.svelte";
   import type { CorrectionDraft, Dictation, RulesPreview, RuleWarning } from "../../lib/bridge/types";
+  import { rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
@@ -141,7 +142,7 @@
     {#if draft?.outcome === "added_term"}<Banner tone="info">{t("correction.as_term")}</Banner>
     {:else if draft?.outcome === "already_present"}<Banner tone="info">{t("correction.exists")}</Banner>{/if}
     {#if dictation && preview}
-      <div class="comparison stack" aria-live="polite">
+      <div class="comparison stack" aria-live="polite" in:rise>
         <div><h3>{t("correction.before")}</h3><p>{dictation.text}</p></div>
         <div><h3>{t("correction.after")}</h3><p>{#each afterParts as part, index (index)}{#if part.changed}<strong>{part.text}</strong>{:else}{part.text}{/if}{/each}</p></div>
       </div>

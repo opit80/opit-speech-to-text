@@ -5,6 +5,7 @@
   import { chatEndpointIssue } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
   import type { AskConfig, AgentStatus, AskAgent } from "../../lib/bridge/types";
+  import { rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
@@ -106,7 +107,7 @@
   </fieldset>
   {#if insecureEndpoint}<Banner tone="warning">{t("error.kind.insecure_endpoint")}</Banner>{/if}
   {#if error}<Banner tone="error">{error}</Banner>{/if}
-  {#if result}<p class="answer" role="status">{result}</p>{/if}
+  {#if result}<p class="answer" role="status" in:rise>{result}</p>{/if}
   <div class="row">
     <Button busy={busy} disabled={!loaded || !installed || insecureEndpoint} onclick={() => void test()}>{t("ask.test")}</Button>
     <Button type="submit" variant="primary" disabled={busy || insecureEndpoint}>{t("common.save")}</Button>

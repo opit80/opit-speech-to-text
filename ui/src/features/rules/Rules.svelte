@@ -8,6 +8,7 @@
   import { createSerialQueue } from "../../lib/utils/serial";
   import { toast } from "../../lib/state/toast.svelte";
   import { PROMPT_TOKEN_BUDGET, type BuiltPrompt, type RuleKind, type RulePack, type RulesPreview, type RuleWarning } from "../../lib/bridge/types";
+  import { leave, rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
@@ -319,10 +320,10 @@
     {#if editorBusy && !editorLoaded}<p class="muted" role="status">{t("common.loading")}</p>{/if}
     {#if tab === "table" && tablePack}
       {#if hasInlineComments(yamlText)}<Banner tone="info">{t("rules.inline_comments")}</Banner>{/if}
-      <fieldset disabled={editorLocked}><legend class="visually-hidden">{t("rules.editor")}</legend><RulesTable pack={tablePack} onchange={(pack) => void editTable(pack)} /></fieldset>
+      <fieldset in:rise disabled={editorLocked}><legend class="visually-hidden">{t("rules.editor")}</legend><RulesTable pack={tablePack} onchange={(pack) => void editTable(pack)} /></fieldset>
       {#if editorError}<Banner tone="error">{editorError}</Banner>{/if}
     {:else if editorLoaded || editorError}
-      <section class="card stack" id="rules-yaml">
+      <section class="card stack" id="rules-yaml" in:rise>
         <Field label={t("rules.tab_yaml")} error={editorError}>
           {#snippet children(id, describedBy)}
             <textarea {id} class="mono" rows="18" spellcheck="false" bind:value={yamlText} disabled={editorLocked}
@@ -397,7 +398,7 @@
     </details>
 
     {#if dirty || saveBusy}
-      <div class="save-bar" role="status">
+      <div class="save-bar" role="status" in:rise out:leave>
         <span>{t("rules.unsaved")}</span>
         <Button disabled={editorLocked || renderBusy} onclick={() => void revert()}>{t("rules.revert")}</Button>
         <Button variant="primary" busy={saveBusy} disabled={!dirty || editorLocked || renderBusy} onclick={() => void saveRules()}>{t("common.save")}</Button>
@@ -415,7 +416,7 @@
   .rules-sections { display: flex; flex-direction: column; gap: var(--space-4); }
   .hint { font-size: var(--text-sm); }
   textarea { width: 100%; }
-  progress { width: 100%; height: var(--space-2); border: 0; border-radius: var(--radius-sm); overflow: hidden; }
+  progress { width: 100%; }
   progress::-webkit-progress-bar { background: var(--surface-2); }
   progress::-webkit-progress-value { background: var(--success); }
   progress.warning::-webkit-progress-value { background: var(--warning); }

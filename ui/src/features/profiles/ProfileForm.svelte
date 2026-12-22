@@ -24,6 +24,7 @@
     PROVIDER_KEYS, fixedAudioFormat, newProfileKeyRef, profileKeyNonce, profileProblems, storedAudioFormat, transcriptionLanguages, uniqueProfileId, type ProfileProblem,
   } from "./profiles";
   import type { Profile } from "../../lib/bridge/types";
+  import { rise } from "../../lib/utils/motion";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
@@ -338,9 +339,9 @@
   <div class="actions">
     <div class="result">
       {#if testBusy || (check?.state === "busy" && !dirty)}<p class="muted" role="status">{t("services.testing")}</p>
-      {:else if testOk || (check?.state === "ok" && !dirty && !testError)}<p class="connected" role="status"><Icon name="check" />{t("profiles.connected")}</p>
-      {:else if testError}<p class="failed" role="alert">{testError}</p>
-      {:else if check?.state === "failed" && !dirty}<p class="failed" role="alert">{t("services.saved_not_connected", { reason: check.error ?? "" })}</p>{/if}
+      {:else if testOk || (check?.state === "ok" && !dirty && !testError)}<p class="connected" role="status" in:rise><Icon name="check" />{t("profiles.connected")}</p>
+      {:else if testError}<p class="failed" role="alert" in:rise>{testError}</p>
+      {:else if check?.state === "failed" && !dirty}<p class="failed" role="alert" in:rise>{t("services.saved_not_connected", { reason: check.error ?? "" })}</p>{/if}
     </div>
     <Button data-test-connection busy={testBusy} disabled={saveBusy} onclick={() => void testConnection()}>{t("profiles.test")}</Button>
     {#if dirty && !active && !isNew}<Button disabled={saveBusy || problems.length > 0} onclick={() => void save(false)}>{t("common.save")}</Button>{/if}

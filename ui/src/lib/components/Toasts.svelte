@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { leave, rise, shift } from "../utils/motion";
   import { toasts } from "../state/toast.svelte";
 </script>
 
 <div class="toasts" aria-live="polite" aria-atomic="false">
   {#each toasts as item (item.id)}
-    <div class="toast" class:error={item.tone === "error"}>{item.text}</div>
+    <div class="toast" class:error={item.tone === "error"} in:rise out:leave animate:shift>{item.text}</div>
   {/each}
 </div>
 

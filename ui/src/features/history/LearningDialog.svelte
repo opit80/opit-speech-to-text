@@ -3,6 +3,7 @@
   import { api } from "../../lib/bridge/api";
   import { errorText, t } from "../../lib/state/app.svelte";
   import { initialChoices, splitChoices, type LearningChoice } from "./learning";
+  import { hold } from "../../lib/utils/motion";
   import { toast } from "../../lib/state/toast.svelte";
   import type { RuleWarning, TermChange } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -131,7 +132,7 @@
     <p><InfoTip text={t("learning.hint")}>{t("learning.intro")}</InfoTip></p>
     <ul class="stack" bind:this={list}>
       {#each suggestions ?? [] as pair, index (index)}
-        <li>
+        <li out:hold>
           <Select label={t("learning.pair", { heard: pair.heard, corrected: pair.corrected })} options={choiceOptions}
             value={choices[index] ?? "skip"} disabled={busy || applied}
             onchange={(value) => { choices[index] = value as LearningChoice; }} />

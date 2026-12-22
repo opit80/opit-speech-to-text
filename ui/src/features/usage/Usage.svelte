@@ -4,6 +4,7 @@
   import { app, errorText, t } from "../../lib/state/app.svelte";
   import { onHistoryAdded } from "../../lib/bridge/events";
   import { formatClock, formatNumber, formatSeconds } from "../../lib/utils/format";
+  import { rise } from "../../lib/utils/motion";
   import { usageBounds, type UsagePeriod } from "./usage";
   import type { UsageStats } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -55,13 +56,13 @@
   <section aria-label={t("usage.summary")} aria-busy={busy}>
     {#if busy}<p class="muted" role="status">{t("common.loading")}</p>
     {:else if stats && stats.dictations > 0}
-      <dl class="metrics">
+      <dl class="metrics" in:rise>
         <div><dt>{t("usage.dictations")}</dt><dd>{formatNumber(stats.dictations, app.lang)}</dd><p>{t("usage.successful", { count: formatNumber(stats.successful, app.lang) })}</p></div>
         <div><dt>{t("usage.duration")}</dt><dd>{formatClock(stats.audio_ms)}</dd></div>
         <div><dt><InfoTip text={t("usage.characters_hint")}>{t("usage.characters")}</InfoTip></dt><dd>{formatNumber(stats.characters, app.lang)}</dd></div>
         <div><dt><InfoTip text={t("usage.latency_hint")}>{t("usage.latency")}</InfoTip></dt><dd>{stats.successful ? formatSeconds(stats.average_latency_ms, app.lang) : t("usage.no_result")}</dd></div>
       </dl>
-    {:else if stats}<div class="empty"><Icon name="mic" size={28} /><h2>{t("usage.empty_title")}</h2><p class="muted">{t("usage.empty_body")}</p><a href="#/home">{t("nav.home")}</a></div>{/if}
+    {:else if stats}<div class="empty" in:rise><Icon name="mic" size={28} /><h2>{t("usage.empty_title")}</h2><p class="muted">{t("usage.empty_body")}</p><a href="#/home">{t("nav.home")}</a></div>{/if}
   </section>
 </div>
 
