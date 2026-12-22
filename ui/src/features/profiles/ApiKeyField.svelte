@@ -12,10 +12,12 @@
     stored: boolean;
     /** Where the user gets a key; shown while none is stored. */
     url?: string;
+    /** The address is the service's documentation, not its key page. */
+    docs?: boolean;
     error?: string | null;
     onremove?: () => void;
   }
-  let { value = $bindable(), stored, url = "", error = null, onremove }: Props = $props();
+  let { value = $bindable(), stored, url = "", docs = false, error = null, onremove }: Props = $props();
   let replacing = $state(false);
   let root = $state<HTMLElement>();
   const locked = $derived(stored && !replacing && !value);
@@ -55,7 +57,7 @@
   </Field>
   {#if url && !locked}
     <div class="get-key">
-      <p class="muted">{t("setup.provider.get_key", { url })}</p>
+      <p class="muted">{t(docs ? "services.docs" : "setup.provider.get_key", { url })}</p>
       <Button variant="ghost" aria-label={t("common.copy")} title={t("common.copy")} onclick={() => void copyUrl()}><Icon name="copy" size={14} /></Button>
     </div>
   {/if}

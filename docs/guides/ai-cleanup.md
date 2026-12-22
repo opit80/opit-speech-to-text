@@ -28,10 +28,27 @@ Baseten is the recommended fast preset:
 - Authentication: `Authorization: Bearer <API key>`
 
 OpenRouter, Google AI Studio, DeepSeek, OpenAI, Groq, local and custom presets are
-also available. URL, model and the key requirement appear for Custom and Local,
-or when a saved key reference differs from the matched preset. Timeout and reasoning
-also appear when reasoning is set. To customize a hosted service, choose Custom and
-enter its endpoint and model. Hidden values remain saved and continue to apply;
+also available. **All services** opens a searchable list of every service OpenCode offers (324
+at the last update). After choosing one, choose its model with **Choose…** or type any other
+model name. In that list:
+
+- Services on this computer (for example LM Studio) need no key unless you turn it on.
+- A few addresses contain a part in braces, such as `{CLOUDFLARE_ACCOUNT_ID}`. Replace it with your
+  own account detail; nothing is sent before that.
+- Eight services stay visible but cannot be chosen, because they have no plain API key or no chat
+  completions API: GitHub Copilot, GitLab Duo, Vertex, Vertex (Anthropic), Perplexity Agent, QVAC,
+  SAP AI Core and watsonx.ai.
+
+The list is built into the app and never downloaded. It comes from the MIT-licensed
+[models.dev](https://models.dev) catalogue; `node scripts/update-cleanup-catalog.mjs` refreshes
+`crates/core/src/cleanup/catalog.json`. It says what each service publishes; the services were not
+tested one by one with this app. For models the catalogue marks as not accepting a temperature, the
+app leaves that setting out.
+
+The model is always shown. The URL and the key requirement appear for Custom and Local, for
+services on this computer or with an address to complete, and when a saved key reference differs
+from the service. Timeout and reasoning also appear when reasoning is set. Hidden values remain
+saved and continue to apply;
 changing service does not reset timeout or reasoning. Presets are starting values,
 not promises of model availability or account access. Unknown model IDs
 are accepted. The Google AI Studio preset uses `gemini-3.5-flash-lite` at

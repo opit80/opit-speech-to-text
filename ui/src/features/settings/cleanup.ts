@@ -1,6 +1,10 @@
-import type { CleanupConfig, CleanupPreset } from "../../lib/bridge/types";
+import type { CatalogService, CleanupConfig, CleanupPreset } from "../../lib/bridge/types";
+
+/** An address from the catalogue still has a `{NAME}` part, or did before it was filled in. */
+export const hasBlank = (baseUrl: string) => /[{}]/.test(baseUrl);
 
 export function chatEndpointIssue(baseUrl: string): "invalid" | "insecure" | null {
+  if (hasBlank(baseUrl)) return "invalid";
   try {
     const url = new URL(baseUrl.trim());
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -19,8 +23,49 @@ export function cleanupValid(config: CleanupConfig): boolean {
     && config.timeout_seconds >= 1 && config.timeout_seconds <= 120;
 }
 
-export function cleanupPreset(config: CleanupConfig, presets: CleanupPreset[]): string {
-  return presets.find((p) => p.config.base_url === config.base_url && p.config.model === config.model)?.id ?? "custom";
+/** A service the cleanup form offers: a preset or an entry of the catalogue. */
+export interface CleanupService {
+  id: string;
+  name: string;
+  /** Where to get a key; empty for local, custom and catalogue services. */
+  key_url: string;
+  docs_url: string;
+  connection: Pick<CleanupConfig, "base_url" | "model" | "api_key_ref">;
+  models: string[];
+  /** Shown as a tile without opening the whole list. */
+  featured: boolean;
+  /** False for services without a plain API key or chat API. */
+  supported: boolean;
+}
+
+/** Presets first, in their own order, then the rest of the catalogue. */
+export function cleanupServices(presets: CleanupPreset[], catalog: CatalogService[]): CleanupService[] {
+  const known = new Map(catalog.map((entry) => [entry.id, entry]));
+  const listed = new Set(presets.map((preset) => preset.id));
+  return [
+    ...presets.map(({ id, name, key_url, config: { base_url, model, api_key_ref } }): CleanupService => ({
+      id, name, key_url, docs_url: known.get(id)?.docs_url ?? "", connection: { base_url, model, api_key_ref },
+      models: known.get(id)?.models ?? [], featured: true, supported: true,
+    })),
+    ...catalog.filter((entry) => !listed.has(entry.id)).map(({ id, name, base_url, docs_url, models, api_key_ref }): CleanupService => ({
+      id, name, key_url: "", docs_url, connection: { base_url, model: models.length === 1 ? models[0] : "", api_key_ref },
+      models, featured: false, supported: !!base_url,
+    })),
+  ];
+}
+
+const address = (baseUrl: string) => baseUrl.trim().replace(/\/+$/, "");
+
+/** The service a connection belongs to. The model is free; its key tells apart services that share an address. */
+export function cleanupService(config: CleanupConfig, services: CleanupService[]): string {
+  const url = address(config.base_url);
+  const same = services.filter((s) => s.id !== "custom" && url && address(s.connection.base_url) === url);
+  const match = same.find((s) => s.connection.api_key_ref === config.api_key_ref)
+    ?? same.find((s) => s.connection.model === config.model)
+    ?? same[0]
+    // Filling in an address changes it, so the key reference identifies these services.
+    ?? services.find((s) => hasBlank(s.connection.base_url) && s.connection.api_key_ref === config.api_key_ref);
+  return match?.id ?? "custom";
 }
 
 /**
@@ -37,15 +82,15 @@ export function withLiveStyles(connection: CleanupConfig, live: CleanupConfig): 
   };
 }
 
-/** Hosted presets need only a key; saved connection overrides must remain editable. */
-export function cleanupShowsConnection(config: CleanupConfig, presets: CleanupPreset[]): boolean {
-  const id = cleanupPreset(config, presets);
-  const preset = presets.find((p) => p.id === id);
-  return id === "custom" || id === "local" || !preset || config.api_key_ref !== preset.config.api_key_ref;
+/** Hosted services need only a key and a model; other addresses must remain editable. */
+export function cleanupShowsConnection(config: CleanupConfig, services: CleanupService[]): boolean {
+  const service = services.find((s) => s.id === cleanupService(config, services));
+  return !service || service.id === "custom" || service.connection.api_key_ref === null
+    || hasBlank(service.connection.base_url) || config.api_key_ref !== service.connection.api_key_ref;
 }
 
 /** Picking a service changes its identity, preserving hidden tuning and style values. */
-export function withCleanupPreset(saved: CleanupConfig, preset: CleanupConfig): CleanupConfig {
+export function withCleanupService(saved: CleanupConfig, preset: CleanupService["connection"]): CleanupConfig {
   return { ...saved, base_url: preset.base_url, model: preset.model, api_key_ref: preset.api_key_ref };
 }
 

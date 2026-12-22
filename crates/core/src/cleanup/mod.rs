@@ -6,6 +6,7 @@ use crate::pipeline::{Transcript, TranscriptStatus};
 use crate::provider::Profile;
 use crate::rules::RuleSet;
 
+mod catalog;
 mod config;
 mod guard;
 mod prompts;
@@ -13,6 +14,7 @@ mod response;
 pub mod styles;
 mod transport;
 
+pub use catalog::{CatalogService, catalog};
 pub(crate) use config::legacy_config;
 pub use config::{CleanupConfig, CleanupError, CleanupPreset, CleanupStatus, KEY_REF, presets};
 pub use prompts::{CleanupPrompt, EN_PROMPT, TR_PROMPT, default_prompt, prompt_language, system_prompt};

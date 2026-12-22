@@ -413,6 +413,16 @@ export interface CleanupConfig {
   styles: CleanupStyle[];
 }
 export interface CleanupPreset { id: string; name: string; key_url: string; config: CleanupConfig }
+/** A service of the built-in catalogue; Rust `cleanup::CatalogService`. */
+export interface CatalogService {
+  id: string;
+  name: string;
+  /** Empty when the app cannot connect to it; `{NAME}` parts are filled in by the user. */
+  base_url: string;
+  docs_url: string;
+  models: string[];
+  api_key_ref: string | null;
+}
 export interface CleanupTestResult { before: string; after: string; style: string }
 
 export interface FileOptions { language: string | null; cleanup: boolean; speakers: boolean }

@@ -168,6 +168,12 @@ mockIPC(async (command, payload) => {
     case "get_config": return structuredClone(config);
     case "get_status": return structuredClone(status);
     // These responses exercise rendering only; Rust HTTP tests cover the real API.
+    case "cleanup_catalog": {
+      const { default: catalog } = await import("../../../crates/core/src/cleanup/catalog.json");
+      return catalog.map((service) => ({
+        ...service, api_key_ref: !service.base_url || service.base_url.startsWith("http:") ? null : service.id === "baseten" ? "cleanup" : `cleanup-${service.id}`,
+      }));
+    }
     case "cleanup_presets": return [
       { id: "baseten", name: "Baseten", key_url: "https://app.baseten.co/settings/api_keys", config: structuredClone(initialCleanup) },
       ...[["openrouter", "OpenRouter", "https://openrouter.ai/api/v1"], ["google", "Google AI Studio", "https://generativelanguage.googleapis.com/v1beta/openai"], ["deepseek", "DeepSeek", "https://api.deepseek.com/v1"], ["openai", "OpenAI", "https://api.openai.com/v1"], ["groq", "Groq", "https://api.groq.com/openai/v1"]]

@@ -2,15 +2,16 @@
   import { onMount, tick, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
   import { app, errorText, loadStyleDefaults, saveConfig, setActiveStyle, t } from "../../lib/state/app.svelte";
-  import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
+  import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupService, cleanupServices, cleanupShowsConnection, cleanupValid, hasBlank, withCleanupService, withLiveStyles, type CleanupService } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
-  import type { CleanupConfig, CleanupPreset, CleanupTestResult } from "../../lib/bridge/types";
+  import type { CleanupConfig, CleanupTestResult } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Field from "../../lib/components/Field.svelte";
   import ChoiceTiles, { type ChoiceTile } from "../../lib/components/ChoiceTiles.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
   import Icon from "../../lib/components/Icon.svelte";
+  import PickerDialog, { type PickerItem } from "../../lib/components/PickerDialog.svelte";
   import ApiKeyField from "../profiles/ApiKeyField.svelte";
   import { styleDisplayName } from "../dictation/styles";
   import { cleanupConnectionReady } from "../dictation/voice-modes";
@@ -24,7 +25,10 @@
   } = $props();
   // A form draft, never an independent live config. Saving uses the shared serialized chain.
   let draft = $state<CleanupConfig>(untrack(() => structuredClone($state.snapshot(app.config!.cleanup))));
-  let presets = $state<CleanupPreset[]>([]);
+  // Several thousand model names that never change: no deep reactivity.
+  let services = $state.raw<CleanupService[]>([]);
+  let servicesOpen = $state(false);
+  let modelsOpen = $state(false);
   let loaded = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -47,9 +51,10 @@
   let disposed = false;
   const valid = $derived(!!draft && cleanupValid(draft));
   const insecureEndpoint = $derived(chatEndpointIssue(draft.base_url) === "insecure");
-  const selected = $derived(draft ? cleanupPreset(draft, presets) : "baseten");
+  const selected = $derived(cleanupService(draft, services));
+  const service = $derived(services.find((s) => s.id === selected));
   const live = $derived(app.config!.cleanup);
-  const savedPreset = $derived(cleanupPreset(live, presets));
+  const savedService = $derived(cleanupService(live, services));
   const storedKey = $derived(!!draft.api_key_ref && keys[draft.api_key_ref] === true);
   const liveReady = $derived(cleanupConnectionReady(live, !!live.api_key_ref && keys[live.api_key_ref] === true));
   const changed = $derived(!sameCleanupConnection(draft, live));
@@ -59,26 +64,32 @@
   const view = $derived.by(() => { void revision; return { enabled: live.enabled }; });
   const activeStyle = $derived(live.styles.find((s) => s.id === live.active_style_id));
   const styleTiles = $derived(live.styles.map((style) => ({ value: style.id, label: styleDisplayName(style, app.styleDefaults, app.lang) })));
-  const tiles = $derived(presets.map((preset): ChoiceTile => {
-    const label = preset.id === "local" ? t("services.local_server") : preset.id === "custom" ? t("services.custom") : preset.name;
+  const tiles = $derived(services.filter((s) => s.featured || s.id === selected || s.id === savedService).map((preset): ChoiceTile => {
+    const label = serviceName(preset);
     // The saved connection may use its own key name.
-    const ref = preset.id === savedPreset ? live.api_key_ref : preset.config.api_key_ref;
-    if (preset.id === savedPreset && liveReady) {
+    const ref = preset.id === savedService ? live.api_key_ref : preset.connection.api_key_ref;
+    if (preset.id === savedService && liveReady) {
       return { value: preset.id, label, tone: live.enabled ? "success" : undefined, note: t(live.enabled ? "services.in_use" : "services.ready") };
     }
-    if (preset.id === savedPreset && live.enabled && ref && keys[ref] === false) return { value: preset.id, label, tone: "warning", note: t("services.key_needed") };
+    if (preset.id === savedService && live.enabled && ref && keys[ref] === false) return { value: preset.id, label, tone: "warning", note: t("services.key_needed") };
     if (ref && keys[ref]) return { value: preset.id, label, note: t("services.ready") };
-    return { value: preset.id, label, note: t(preset.id === "baseten" ? "services.recommended" : preset.id === "local" ? "services.on_device" : preset.id === "custom" ? "profiles.provider.openai" : "services.key_needed") };
+    return { value: preset.id, label, note: t(preset.id === "baseten" ? "services.recommended" : preset.id === "custom" ? "profiles.provider.openai" : preset.connection.api_key_ref === null ? "services.on_device" : "services.key_needed") };
   }));
-  const showConnection = $derived(cleanupShowsConnection(draft, presets));
-  const keyUrl = $derived(presets.find((p) => p.id === selected)?.key_url ?? "");
+  const serviceItems = $derived(services.map((s): PickerItem => ({
+    value: s.id,
+    label: serviceName(s),
+    note: s.id === "custom" ? t("profiles.provider.openai") : s.connection.base_url.replace(/^https?:\/\//, ""),
+    unavailable: s.supported ? undefined : t("services.unsupported"),
+  })));
+  const modelItems = $derived((service?.models ?? []).map((model): PickerItem => ({ value: model, label: model })));
+  const showConnection = $derived(cleanupShowsConnection(draft, services));
   // The test uses the active style, so switching it hides an earlier result too.
   const signature = $derived(JSON.stringify([draft, app.config?.cleanup.active_style_id]));
 
   // The key state of every service, for the tiles and the key field.
   $effect(() => {
     void keyVersion;
-    const refs = [...new Set([live.api_key_ref, draft.api_key_ref, ...presets.map((p) => p.config.api_key_ref)].flatMap((ref) => ref ? [ref] : []))];
+    const refs = [...new Set([live.api_key_ref, draft.api_key_ref, ...services.filter((s) => s.featured).map((s) => s.connection.api_key_ref)].flatMap((ref) => ref ? [ref] : []))];
     let stale = false;
     Promise.all(refs.map(async (ref) => [ref, await api.hasApiKey(ref)] as const))
       .then((entries) => { if (!stale && !disposed) keys = Object.fromEntries(entries); })
@@ -88,6 +99,8 @@
 
   // Built-in style names arrive asynchronously; until then the stored names are shown.
   $effect(() => { loadStyleDefaults().catch(() => {}); });
+
+  const serviceName = (s: CleanupService) => s.id === "local" ? t("services.local_server") : s.id === "custom" ? t("services.custom") : s.name;
 
   async function setEnabled(on: boolean) {
     if (toggleBusy) return;
@@ -143,16 +156,16 @@
   async function load() {
     error = null;
     try {
-      const data = await api.cleanupPresets();
-      if (!disposed) { presets = data; loaded = true; }
+      const [presets, catalog] = await Promise.all([api.cleanupPresets(), api.cleanupCatalog()]);
+      if (!disposed) { services = cleanupServices(presets, catalog); loaded = true; }
     } catch (e) { if (!disposed) error = errorText(e); }
   }
 
   function choose(id: string) {
-    const preset = presets.find((p) => p.id === id);
-    if (!preset || !draft) return;
+    const preset = services.find((s) => s.id === id);
+    if (!preset?.supported || id === selected) return;
     // Going back to the service in use restores its saved connection.
-    draft = id === savedPreset ? structuredClone($state.snapshot(live)) : withCleanupPreset(draft, preset.config);
+    draft = id === savedService ? structuredClone($state.snapshot(live)) : withCleanupService(draft, preset.connection);
     keyInput = "";
     error = null;
     result = null;
@@ -235,22 +248,28 @@
   <form class="stack" aria-busy={busy} onsubmit={(e) => { e.preventDefault(); if (dirty) void save(); }}>
     {#if needsSetup}<Banner tone="info">{t("services.need_key_first")}</Banner>{/if}
     <ChoiceTiles dense legend={t("cleanup.preset")} options={tiles} value={selected} disabled={busy} onchange={choose} />
+    <div><Button disabled={busy} aria-haspopup="dialog" onclick={() => servicesOpen = true}><Icon name="search" size={14} />{t("services.all", { count: services.filter((s) => !["local", "custom"].includes(s.id)).length })}</Button></div>
     <fieldset class="stack" disabled={busy}>
       {#if showConnection}
-        <div class="pair">
-          <Field label={t("profiles.base_url")}>
-            {#snippet children(id)}<input {id} type="url" class="mono" bind:value={draft.base_url} autocomplete="off" spellcheck="false" required />{/snippet}
-          </Field>
-          <Field label={t("profiles.model")}>
-            {#snippet children(id)}<input {id} class="mono" bind:value={draft.model} autocomplete="off" spellcheck="false" required />{/snippet}
-          </Field>
-        </div>
+        <Field label={t("profiles.base_url")} error={hasBlank(draft.base_url) ? t("services.fill_address") : null}>
+          {#snippet children(id, describedBy)}<input {id} type="url" class="mono" bind:value={draft.base_url} aria-describedby={describedBy} autocomplete="off" spellcheck="false" required />{/snippet}
+        </Field>
+      {/if}
+      <Field label={t("profiles.model")}>
+        {#snippet children(id)}
+          <div class="model">
+            <input {id} class="mono" bind:value={draft.model} placeholder={t("services.model_placeholder")} autocomplete="off" spellcheck="false" required />
+            {#if modelItems.length > 1}<Button aria-haspopup="dialog" onclick={() => modelsOpen = true}>{t("services.choose_model")}</Button>{/if}
+          </div>
+        {/snippet}
+      </Field>
+      {#if showConnection}
         <Switch label={t("profiles.needs_key")} checked={draft.api_key_ref !== null}
-          onchange={(on) => { draft.api_key_ref = on ? presets.find((p) => p.id === selected)?.config.api_key_ref ?? "cleanup-custom" : null; keyInput = ""; }} />
+          onchange={(on) => { draft.api_key_ref = on ? service?.connection.api_key_ref ?? "cleanup-custom" : null; keyInput = ""; }} />
       {/if}
       {#if draft.api_key_ref !== null}
         {#key `${draft.api_key_ref}:${keyVersion}`}
-          <ApiKeyField bind:value={keyInput} stored={storedKey} url={keyUrl} onremove={() => { removeError = null; removeOpen = true; }} />
+          <ApiKeyField bind:value={keyInput} stored={storedKey} url={service?.key_url || service?.docs_url} docs={!service?.key_url} onremove={() => { removeError = null; removeOpen = true; }} />
         {/key}
       {/if}
       {#if showConnection || draft.reasoning_effort}
@@ -276,7 +295,7 @@
       <ChoiceTiles compact legend={t("services.style")} options={styleTiles} value={live.active_style_id} onchange={(id) => void pickStyle(id)} />
       {#if live.active_style_id === "raw"}<p class="muted note">{t("services.raw_note")}</p>{/if}
     </div>
-    {#if !valid && dirty}<Banner tone="warning">{t(insecureEndpoint ? "error.kind.insecure_endpoint" : "cleanup.invalid")}</Banner>{/if}
+    {#if !valid && dirty && draft.model.trim() && !hasBlank(draft.base_url)}<Banner tone="warning">{t(insecureEndpoint ? "error.kind.insecure_endpoint" : "cleanup.invalid")}</Banner>{/if}
     {#if error}<Banner tone="error">{error}</Banner>{/if}
     {#if result && !skipped && resultFor === signature && !keyInput}
       <div class="result" role="status">
@@ -297,6 +316,9 @@
 </ServiceCard>
 </div>
 
+<PickerDialog bind:open={servicesOpen} title={t("cleanup.preset")} searchLabel={t("services.search")} items={serviceItems} value={selected} onpick={choose} />
+<PickerDialog bind:open={modelsOpen} title={t("profiles.model")} searchLabel={t("services.search_model")} items={modelItems} value={draft.model} onpick={(model) => draft.model = model} />
+
 <Dialog bind:open={removeOpen} title={t("profiles.remove_key_title")}>
   {#if removeError}<Banner tone="error">{removeError}</Banner>{/if}
   {#snippet actions()}
@@ -309,6 +331,8 @@
   form { gap: var(--space-4); }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   input { width: 100%; }
+  .model { display: flex; align-items: center; gap: var(--space-2); }
+  .model input { flex: 1; min-width: 0; }
   h3 { font-size: var(--text-md); font-weight: 600; }
   summary { min-height: 24px; cursor: pointer; font-weight: 600; }
   .more-body { margin-top: var(--space-3); }

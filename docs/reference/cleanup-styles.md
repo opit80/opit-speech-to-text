@@ -114,7 +114,7 @@ edits keep active trackers intact; unchanged key combinations preserve their pen
 even when another shortcut changes. Changing the active id through `save_config` also updates a live recording.
 `test_cleanup({config})` retains its `{before: string, after: string}` result and existing
 error contract; it tests the selected style/model. Raw returns the unchanged sample with
-no key lookup or HTTP call. `cleanup_presets` returns the additional style fields in every
+no key lookup or HTTP call. `cleanup_catalog` lists the other services without style fields. `cleanup_presets` returns the additional style fields in every
 preset config. The existing `cleanup_prompts` command still returns the clean EN/TR prompts.
 
 ## Events and history

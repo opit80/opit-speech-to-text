@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{CleanupStyle, styles};
+use super::{CleanupStyle, catalog, styles};
 
 pub const KEY_REF: &str = "cleanup";
 
@@ -97,8 +97,7 @@ pub fn presets() -> Vec<CleanupPreset> {
             model: model.into(),
             api_key_ref: match id {
                 "local" => None,
-                "baseten" => Some(KEY_REF.into()),
-                _ => Some(format!("cleanup-{id}")),
+                _ => Some(catalog::key_ref(id)),
             },
             ..CleanupConfig::default()
         },
