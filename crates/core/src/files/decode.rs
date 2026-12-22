@@ -19,6 +19,12 @@ use crate::audio::{TARGET_RATE, downmix, resample::resample};
 pub fn decode(path: &Path, cancel: &AtomicBool) -> Result<Vec<f32>, FileError> {
     check_cancel(cancel)?;
     let source = std::fs::File::open(path).map_err(|_| FileError::Decode("read"))?;
+    decode_file(source, path, cancel)
+}
+
+/// Decode a file already opened and validated by the caller. The path is only a format hint.
+pub fn decode_file(source: std::fs::File, path: &Path, cancel: &AtomicBool) -> Result<Vec<f32>, FileError> {
+    check_cancel(cancel)?;
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(extension);

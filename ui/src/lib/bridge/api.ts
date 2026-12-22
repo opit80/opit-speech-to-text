@@ -4,7 +4,7 @@ import type {
   AskConfig, AgentStatus, CleanupConfig, CleanupPreset, CleanupTestResult, AppConfig, AppInfo, PlatformCapabilities, PendingResults, ShortcutTest, BuiltPrompt, CorrectionDraft, Dictation, DictationStatus, HotkeyState,
   Profile, RulePack, RulesPreview, RuleWarning, StartupNotice, UpdateState, UsageStats,
   FileOptions, FileState, FileOutputFormat, HotkeyTarget, LocalState, RunningApp, StyleDefaults, TranslateLanguage,
-  HistoryUpdate, LearningItem, TermChange, LinuxShortcutState,
+  CancelAction, HistoryUpdate, KeyOwner, LearningItem, TermChange, LinuxShortcutState,
 } from "./types";
 
 export const api = {
@@ -14,9 +14,10 @@ export const api = {
   localDelete: (id: string) => invoke<void>("local_delete", { id }),
   askStatus: () => invoke<AgentStatus[]>("ask_status"),
   testAsk: (config: AskConfig) => invoke<string>("test_ask", { config }),
-  filePick: () => invoke<FileState>("file_pick"),
+  filePick: (confirmedRevision: number | null) => invoke<FileState>("file_pick", { confirmedRevision }),
   fileState: () => invoke<FileState>("file_state"),
-  fileStart: (options: FileOptions) => invoke<FileState>("file_start", { options }),
+  fileStart: (options: FileOptions, confirmedRevision: number | null) =>
+    invoke<FileState>("file_start", { options, confirmedRevision }),
   fileCancel: () => invoke<void>("file_cancel"),
   fileRender: (format: FileOutputFormat, prefixes: boolean, speakers: boolean) =>
     invoke<string>("file_render", { format, prefixes, speakers }),
@@ -32,7 +33,7 @@ export const api = {
   platformCapabilities: () => invoke<PlatformCapabilities>("platform_capabilities"),
   getStatus: () => invoke<DictationStatus>("get_status"),
   toggleDictation: () => invoke<void>("toggle_dictation"),
-  cancelDictation: () => invoke<void>("cancel_dictation"),
+  cancelDictation: (action: CancelAction) => invoke<void>("cancel_dictation", { action }),
   retryDictation: () => invoke<void>("retry_dictation"),
 
   getConfig: () => invoke<AppConfig>("get_config"),
@@ -47,8 +48,10 @@ export const api = {
   micTestStop: () => invoke<void>("mic_test_stop"),
 
   hasApiKey: (keyRef: string) => invoke<boolean>("has_api_key", { keyRef }),
-  setApiKey: (keyRef: string, key: string) => invoke<void>("set_api_key", { keyRef, key }),
-  deleteApiKey: (keyRef: string) => invoke<void>("delete_api_key", { keyRef }),
+  setApiKey: (keyRef: string, key: string, owner: KeyOwner) =>
+    invoke<void>("set_api_key", { keyRef, key, owner }),
+  deleteApiKey: (keyRef: string, owner: KeyOwner | null = null) =>
+    invoke<void>("delete_api_key", { keyRef, owner }),
   testConnection: (profile: Profile, apiKey: string | null) =>
     invoke<void>("test_connection", { profile, apiKey }),
   cleanupPresets: () => invoke<CleanupPreset[]>("cleanup_presets"),

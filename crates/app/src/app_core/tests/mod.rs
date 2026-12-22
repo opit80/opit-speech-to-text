@@ -13,8 +13,10 @@ use opit_core::config::{HotkeyMode, OverlayPosition};
 use opit_core::history::{HistoryStore, NewDictation};
 use opit_core::pipeline::TranscriptStatus;
 
+use super::input::check_mic_test_available;
 use super::*;
-use crate::controller::{HistorySink, channel};
+use crate::controller::{DictationState, HistorySink, channel};
+use crate::history_service::HistoryService;
 use crate::platform::MicError;
 use crate::platform::fake::*;
 
@@ -33,6 +35,40 @@ fn fixture() -> Fixture {
     fixture_with(tempfile::tempdir().unwrap(), Vec::new())
 }
 
+#[test]
+fn stale_config_cannot_undo_a_tray_style_change() {
+    let f = fixture();
+    let mut draft = f.core.config();
+    draft.ui.autostart = !draft.ui.autostart;
+    let tray = f.core.set_active_style("raw").unwrap();
+    assert!(tray.revision > draft.revision);
+    assert_eq!(f.core.save_config(draft).unwrap_err().code, "conflict");
+    let mut latest = f.core.config();
+    assert_eq!(latest, tray);
+    latest.ui.autostart = !latest.ui.autostart;
+    let saved = f.core.save_config(latest).unwrap();
+    assert!(saved.revision > tray.revision);
+    assert_eq!(saved.cleanup.active_style_id, "raw");
+    assert_eq!(AppConfig::load(&f.core.paths.config).unwrap(), saved);
+}
+
+#[test]
+fn missing_saved_ask_directory_does_not_prevent_unrelated_changes() {
+    let f = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = f.core.config();
+    config.ask.working_dir = directory.path().to_str().unwrap().into();
+    f.core.save_config(config).unwrap();
+    directory.close().unwrap();
+    let mut config = f.core.config();
+    config.history.enabled = !config.history.enabled;
+    let enabled = config.history.enabled;
+    config = f.core.save_config(config).unwrap();
+    assert_eq!(config.history.enabled, enabled);
+    config.ask.working_dir = "relative/missing".into();
+    assert_eq!(f.core.save_config(config).unwrap_err().code, "invalid_input");
+}
+
 fn learning_pair(heard: &str, corrected: &str) -> TermChange {
     TermChange { heard: heard.into(), corrected: corrected.into() }
 }
@@ -42,8 +78,7 @@ fn learning_history(core: &AppCore, text: &str) -> i64 {
 }
 
 fn learning_history_in_mode(core: &AppCore, text: &str, mode: &str) -> i64 {
-    core.history
-        .as_ref()
+    core.history()
         .unwrap()
         .store()
         .insert(&NewDictation {
@@ -88,12 +123,12 @@ fn learning_history_edits_non_dictation_modes_without_offering_suggestions() {
     let f = fixture();
     for mode in ["translate", "edit", "ask", "unknown"] {
         let id = learning_history_in_mode(&f.core, "use zeta wrong today", mode);
-        let mut expected = f.core.history.as_ref().unwrap().store().get(id).unwrap().unwrap();
+        let mut expected = f.core.history().unwrap().store().get(id).unwrap().unwrap();
         expected.text = "use ZetaSuite today".into();
         let updated = f.core.history_update_text(id, &expected.text).unwrap();
         assert!(updated.suggestions.is_empty(), "mode: {mode}");
         assert_eq!(updated.dictation, expected);
-        assert_eq!(f.core.history.as_ref().unwrap().store().get(id).unwrap().unwrap(), expected);
+        assert_eq!(f.core.history().unwrap().store().get(id).unwrap().unwrap(), expected);
     }
     // Unrelated learning preferences must not prevent editing other modes.
     std::fs::create_dir_all(&f.core.paths.root).unwrap();
@@ -213,7 +248,7 @@ fn learning_validates_inputs_and_conflicts_without_disclosing_text() {
     assert_eq!(error.code, "invalid_input");
     assert!(!error.message.contains("Private") && !error.message.contains("privateheard"));
     assert_eq!(f.core.user_rules_yaml().unwrap(), before);
-    let store = f.core.history.as_ref().unwrap().store();
+    let store = f.core.history().unwrap().store();
     let failed_id = store
         .insert(&NewDictation {
             status: TranscriptStatus::Failed,
@@ -396,7 +431,8 @@ fn fixture_with(dir: tempfile::TempDir, notices: Vec<StartupNotice>) -> Fixture 
         overlay: overlay.clone(),
         autostart: autostart.clone(),
     };
-    let core = AppCore::new(paths, settings, channel().0, Some(history), platform, None, None, notices);
+    let core =
+        AppCore::new(paths, settings, channel().0, HistoryAccess::ready(Some(history)), platform, None, None, notices);
     Fixture { _dir: dir, core, mic, media, hotkey, overlay, autostart, secrets }
 }
 
@@ -689,6 +725,14 @@ fn mic_test_errors_carry_the_microphone_kind() {
 }
 
 #[test]
+fn mic_test_busy_error_has_a_stable_code() {
+    assert!(check_mic_test_available(DictationState::Idle).is_ok());
+    for state in [DictationState::Recording, DictationState::Cleaning, DictationState::Pasting] {
+        assert_eq!(check_mic_test_available(state).unwrap_err().code, "mic_busy");
+    }
+}
+
+#[test]
 fn hotkey_capture_pauses_the_hook_and_expires() {
     let f = fixture();
     let (hotkey, core) = (f.hotkey.clone(), Arc::new(f.core));
@@ -851,7 +895,7 @@ fn editing_style_metadata_does_not_reregister_held_shortcuts() {
     config.hotkey.edit_keys = vec!["F14".into()];
     config.hotkey.translate_keys = vec!["F15".into()];
     config.cleanup.styles[0].hotkey = vec!["F16".into()];
-    f.core.save_config(config.clone()).unwrap();
+    config = f.core.save_config(config).unwrap();
     let registered = f.hotkey.registered.lock().unwrap().len();
     // Any of these recording shortcuts may be held while Settings saves a style.
     for key in ["F13", "F14", "F15"] {
@@ -863,26 +907,41 @@ fn editing_style_metadata_does_not_reregister_held_shortcuts() {
         config.cleanup.styles[0].prompt = format!("Prompt for {key}");
         config.cleanup.styles[0].model = Some("edited-model".into());
         config.cleanup.styles[0].in_cycle = false;
-        f.core.save_config(config.clone()).unwrap();
+        config = f.core.save_config(config).unwrap();
         assert_eq!(f.hotkey.registered.lock().unwrap().len(), registered, "{key}");
         assert_eq!(held.on_key(vk, false), Some(HotkeyEvent::ComboUp));
     }
     config.cleanup.styles.reverse();
     config.hotkey.keys = vec![" f13 ".into()];
-    f.core.save_config(config.clone()).unwrap();
+    config = f.core.save_config(config).unwrap();
     assert_eq!(f.hotkey.registered.lock().unwrap().len(), registered);
     config.cleanup.styles.iter_mut().find(|s| s.id == "raw").unwrap().hotkey = vec!["F17".into()];
     f.core.save_config(config).unwrap();
     assert_eq!(f.hotkey.registered.lock().unwrap().len(), registered + 1);
 }
 
-#[test]
-fn testing_raw_style_does_not_read_credentials_or_create_a_client() {
+#[tokio::test]
+async fn testing_raw_style_uses_clean_and_contacts_the_provider() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
     let f = fixture();
     let mut config = f.core.config().cleanup;
     config.active_style_id = "raw".into();
-    let (client, _, _) = f.core.cleanup_test_client(config).unwrap();
-    assert!(client.is_none());
+    assert_eq!(f.core.cleanup_test_client(config.clone()).err().unwrap().kind, Some(ErrorKind::MissingKey));
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "choices": [{"message": {"content": "A synthetic result."}}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    config.base_url = server.uri();
+    config.api_key_ref = None;
+    let (client, prompt, sample, style) = f.core.cleanup_test_client(config).unwrap();
+    assert_eq!(style, "Clean");
+    assert_eq!(client.clean(&sample, &prompt).await.unwrap(), "A synthetic result.");
 }
 
 #[test]
@@ -915,13 +974,55 @@ fn tray_profile_switch_is_saved() {
 #[test]
 fn api_keys_are_trimmed_and_blank_ones_rejected() {
     let f = fixture();
+    let owner = KeyOwner::Profile { id: "groq".into() };
     assert!(!f.core.has_api_key("groq").unwrap());
-    f.core.set_api_key("groq", "  sk-live\n").unwrap();
-    assert_eq!(f.secrets.map.lock().unwrap()["groq"], "sk-live");
+    f.core.set_api_key(&owner, "groq", "  synthetic-key\n").unwrap();
+    assert_eq!(f.secrets.map.lock().unwrap()["groq"], "synthetic-key");
     assert!(f.core.has_api_key("groq").unwrap());
-    assert_eq!(f.core.set_api_key("groq", "   ").unwrap_err().code, "invalid_input");
-    f.core.delete_api_key("groq").unwrap();
+    assert_eq!(f.core.set_api_key(&owner, "groq", "   ").unwrap_err().code, "invalid_input");
+    f.core.delete_api_key("groq", Some(&owner)).unwrap();
     assert!(!f.core.has_api_key("groq").unwrap());
+}
+
+#[test]
+fn a_profile_cannot_read_or_write_another_features_key() {
+    let f = fixture();
+    f.core.set_api_key(&KeyOwner::Ask, "ask", "synthetic-ask").unwrap();
+    let mut config = f.core.config();
+    let mut profile = config.profiles[0].clone();
+    profile.id = "ask".into();
+    let owner = KeyOwner::Profile { id: profile.id.clone() };
+    profile.api_key_ref = Some("ASK".into());
+    assert_eq!(f.core.profile_test_key(&profile).unwrap_err().code, "credential_in_use");
+    assert_eq!(f.core.set_api_key(&owner, "ASK", "other").unwrap_err().code, "credential_in_use");
+    config.profiles.push(profile.clone());
+    assert_eq!(f.core.save_config(config.clone()).unwrap_err().code, "credential_in_use");
+
+    profile.api_key_ref = Some("profile-ask".into());
+    f.core.set_api_key(&owner, "profile-ask", "synthetic-profile").unwrap();
+    assert_eq!(f.core.profile_test_key(&profile).unwrap(), None, "unsaved profiles never use a stored key");
+    *config.profiles.last_mut().unwrap() = profile.clone();
+    f.core.save_config(config).unwrap();
+    assert_eq!(f.core.profile_test_key(&profile).unwrap().as_deref(), Some("synthetic-profile"));
+    assert_eq!(f.secrets.map.lock().unwrap()["ask"], "synthetic-ask");
+}
+
+#[test]
+fn legacy_shared_credentials_survive_config_saves_and_profile_removal() {
+    let f = fixture();
+    f.core.set_api_key(&KeyOwner::Cleanup, "cleanup", "synthetic-cleanup").unwrap();
+    let mut legacy = f.core.config();
+    let id = "openai";
+    legacy.profiles.iter_mut().find(|p| p.id == id).unwrap().api_key_ref = Some("cleanup".into());
+    f.core.settings.replace(Settings::build(legacy.clone(), None, None).0);
+    let mut saved = f.core.save_config(legacy).unwrap();
+    let owner = KeyOwner::Profile { id: id.into() };
+    assert_eq!(f.core.delete_api_key("cleanup", Some(&owner)).unwrap_err().code, "credential_in_use");
+    assert_eq!(f.core.set_api_key(&KeyOwner::Cleanup, "cleanup", "other").unwrap_err().code, "credential_in_use");
+    saved.profiles.retain(|p| p.id != id);
+    f.core.save_config(saved).unwrap();
+    f.core.delete_api_key("cleanup", None).unwrap();
+    assert_eq!(f.secrets.map.lock().unwrap()["cleanup"], "synthetic-cleanup");
 }
 
 const USER_YAML: &str = "# my header\n\nschema: 1\nid: user\nname: Me\ncorrections:\n  Claude Code: [cloud code]\n";
@@ -950,6 +1051,15 @@ fn render_user_rules_keeps_the_header_and_validates() {
 }
 
 #[test]
+fn a_correction_variant_with_a_comma_survives_a_yaml_round_trip() {
+    let source = "schema: 1\nid: user\nname: Personal\ncorrections:\n  Alpha: ['alpha, beta', another]\n";
+    let mut pack = AppCore::parse_user_rules(source).unwrap();
+    pack.terms.push("New term".into());
+    let yaml = AppCore::render_user_rules(&pack, source).unwrap();
+    assert_eq!(AppCore::parse_user_rules(&yaml).unwrap().corrections["Alpha"], ["alpha, beta", "another"]);
+}
+
+#[test]
 fn correction_draft_adds_to_the_saved_file_without_saving() {
     let f = fixture();
     std::fs::create_dir_all(f.core.paths.user_rules.parent().unwrap()).unwrap();
@@ -974,7 +1084,7 @@ fn correction_draft_works_without_a_user_file_and_rejects_bad_input() {
 #[test]
 fn history_audio_reads_only_files_in_the_audio_folder() {
     let f = fixture();
-    let history = f.core.history.as_ref().unwrap();
+    let history = f.core.history().unwrap();
     let entry = |text: &'static str| NewDictation {
         source_text: None,
         instruction: None,
@@ -1048,10 +1158,11 @@ fn failed_history_wav_loads_after_reopen_and_requires_history_enabled() {
     let audio = opit_core::pipeline::PreparedAudio { samples: vec![0.1; 16_000], audio_ms: 1000, speech_ms: 1000 };
     let id = history.record(&entry, Some(&audio), 1000).unwrap();
     drop(history);
-    f.core.history = Some(Arc::new(HistoryService::open(&db, f.core.paths.audio.clone()).unwrap()));
+    f.core.history =
+        HistoryAccess::ready(Some(Arc::new(HistoryService::open(&db, f.core.paths.audio.clone()).unwrap())));
     let loaded = f.core.history_retry_audio(id).unwrap();
     assert_eq!((loaded.samples.len(), loaded.audio_ms), (16_000, 1000));
-    let history = f.core.history.as_ref().unwrap();
+    let history = f.core.history().unwrap();
     for mode in ["edit", "translate"] {
         let mode_entry = NewDictation { mode, ..entry };
         let mode_id = history.record(&mode_entry, Some(&audio), 1000).unwrap();
@@ -1112,7 +1223,7 @@ fn prompt_budget_reflects_the_context_sentence() {
 #[test]
 fn history_commands_work_and_are_capped() {
     let f = fixture();
-    let history = f.core.history.clone().unwrap();
+    let history = f.core.history().unwrap().clone();
     for i in 0..3 {
         let entry = NewDictation {
             source_text: None,
@@ -1171,6 +1282,7 @@ fn cleanup_errors_keep_safe_kinds_for_all_consumers() {
         (CleanupError::MissingKey, ErrorKind::MissingKey, "missing_key"),
         (CleanupError::InvalidKey, ErrorKind::InvalidKey, "invalid_key"),
         (CleanupError::PaymentRequired, ErrorKind::PaymentRequired, "payment_required"),
+        (CleanupError::InsecureEndpoint, ErrorKind::InsecureEndpoint, "insecure_endpoint"),
         (CleanupError::ModelNotFound, ErrorKind::ModelNotFound, "model_not_found"),
         (CleanupError::RateLimited, ErrorKind::RateLimited, "rate_limited"),
         (CleanupError::Server, ErrorKind::Server, "server"),

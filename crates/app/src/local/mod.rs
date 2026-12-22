@@ -35,6 +35,8 @@ pub enum LocalError {
     Archive,
     #[error("the installed build does not contain whisper-server.exe")]
     MissingServer,
+    #[error("local server files could not be verified; download the server build again")]
+    RuntimeIntegrity,
     #[error("install the selected server build and model first")]
     NotInstalled,
     #[error("local server could not be started")]
@@ -45,6 +47,8 @@ pub enum LocalError {
     Crash,
     #[error("a free loopback port could not be reserved")]
     Port,
+    #[error("the local server port is owned by another process")]
+    PortOwner,
     #[error("choose an absolute ASCII models folder, for example C:\\OpitModels")]
     Folder,
     #[error("another local model operation is running")]
@@ -57,6 +61,7 @@ pub enum LocalError {
 impl From<LocalError> for crate::app_core::CommandError {
     fn from(error: LocalError) -> Self {
         let code = match error {
+            LocalError::RuntimeIntegrity => return ProviderError::LocalRuntimeIntegrity.into(),
             LocalError::Folder => "local_folder",
             LocalError::Hash => "local_hash",
             LocalError::MissingServer => "local_server_missing",
@@ -100,10 +105,60 @@ struct Session {
     running: Option<Running>,
     restarts: server::RestartBudget,
     last_used: Instant,
+    generation: u64,
 }
 impl Default for Session {
     fn default() -> Self {
-        Self { running: None, restarts: server::RestartBudget::default(), last_used: Instant::now() }
+        Self { running: None, restarts: server::RestartBudget::default(), last_used: Instant::now(), generation: 0 }
+    }
+}
+
+struct Initialization {
+    session: Arc<Mutex<Session>>,
+    generation: u64,
+    cancelled: Arc<AtomicBool>,
+    complete: bool,
+}
+
+impl Initialization {
+    fn begin(session: Arc<Mutex<Session>>) -> Self {
+        let generation = {
+            let mut session = session.lock().unwrap_or_else(PoisonError::into_inner);
+            session.generation = session.generation.wrapping_add(1);
+            session.generation
+        };
+        Self { session, generation, cancelled: Arc::new(AtomicBool::new(false)), complete: false }
+    }
+}
+
+impl Drop for Initialization {
+    fn drop(&mut self) {
+        if self.complete {
+            return;
+        }
+        // Dropping the provider future (including cancellation of a file job) also
+        // signals any detached hash worker. Only this generation can remove its child.
+        self.cancelled.store(true, Ordering::SeqCst);
+        let session = self.session.clone();
+        let generation = self.generation;
+        tokio::task::spawn_blocking(move || {
+            let old = {
+                let mut session = session.lock().unwrap_or_else(PoisonError::into_inner);
+                if session.generation == generation && session.running.as_ref().is_some_and(|r| !r.ready) {
+                    session.running.take()
+                } else {
+                    None
+                }
+            };
+            drop(old);
+        });
+    }
+}
+
+struct Loading<'a>(&'a LocalService);
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        self.0.loading(false);
     }
 }
 type ProgressSink = Arc<dyn Fn(Progress) + Send + Sync>;
@@ -165,12 +220,16 @@ impl LocalService {
             loading: Mutex::new(None),
         })
     }
-    fn root(&self, config: &LocalConfig) -> Result<PathBuf> {
+    fn models_root(&self, config: &LocalConfig) -> Result<PathBuf> {
         storage_root(
             &self.default_root,
             config,
             std::env::var_os(crate::startup::DATA_DIR_ENV).is_some_and(|s| !s.is_empty()),
         )
+    }
+
+    fn runtime_root(&self) -> PathBuf {
+        self.default_root.join("bin")
     }
     fn hardware(&self) -> hardware::Hardware {
         self.hardware.get(hardware::detect, std::time::Instant::now())
@@ -196,7 +255,7 @@ impl LocalService {
     /// Runs on a blocking worker: filesystem and hardware enumeration never block the WebView.
     pub fn snapshot(&self) -> Result<Snapshot> {
         let config = &self.settings.current().config.local;
-        let root = self.root(config)?;
+        let root = self.models_root(config)?;
         let mut installed = Vec::new();
         for model in MODELS {
             if std::fs::metadata(root.join("models").join(model.file)).is_ok_and(|m| m.len() == model.size) {
@@ -204,7 +263,7 @@ impl LocalService {
             }
         }
         for build in BUILDS {
-            if runtime::find_server(&root.join("bin").join(build.id))?.is_some() {
+            if self.runtime_root().join(build.id).join(runtime::MANIFEST).is_file() {
                 installed.push(build.id.to_owned());
             }
         }
@@ -233,7 +292,11 @@ impl LocalService {
             return Err(LocalError::Closed);
         }
         let (artifact, source) = artifact(&id)?;
-        let root = self.root(&self.settings.current().config.local)?;
+        let root = if source == download::Source::Build {
+            self.default_root.clone()
+        } else {
+            self.models_root(&self.settings.current().config.local)?
+        };
         let (tx, rx) = watch::channel(false);
         *self.cancel.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
         let destination = if source == download::Source::Build {
@@ -258,8 +321,11 @@ impl LocalService {
                     if closed.closed.load(Ordering::SeqCst) {
                         return Err(LocalError::Closed);
                     }
-                    let bin = root.join("bin");
+                    let bin = closed.runtime_root();
                     std::fs::create_dir_all(&bin).map_err(|_| LocalError::Io)?;
+                    if !runtime::plain_directory(&bin) {
+                        return Err(LocalError::RuntimeIntegrity);
+                    }
                     let pending = bin.join(format!("{}.part", artifact.id));
                     if pending.exists() {
                         std::fs::remove_dir_all(&pending).map_err(|_| LocalError::Io)?;
@@ -292,11 +358,19 @@ impl LocalService {
         let _operation = self.operation.try_lock().map_err(|_| LocalError::Busy)?;
         let _gate = self.gate.lock().await;
         let (artifact, source) = artifact(&id)?;
-        let root = self.root(&self.settings.current().config.local)?;
+        let root = if source == download::Source::Build {
+            self.default_root.clone()
+        } else {
+            self.models_root(&self.settings.current().config.local)?
+        };
         self.stop().await?;
         tokio::task::spawn_blocking(move || {
             let path = if source == download::Source::Build {
-                root.join("bin").join(artifact.id)
+                let bin = root.join("bin");
+                if bin.exists() && !runtime::plain_directory(&bin) {
+                    return Err(LocalError::RuntimeIntegrity);
+                }
+                bin.join(artifact.id)
             } else {
                 root.join("models").join(artifact.file)
             };
@@ -312,7 +386,14 @@ impl LocalService {
     async fn stop(&self) -> Result<()> {
         let session = self.session.clone();
         tokio::task::spawn_blocking(move || {
-            let old = std::mem::take(&mut *session.lock().unwrap_or_else(PoisonError::into_inner));
+            let old = {
+                let mut session = session.lock().unwrap_or_else(PoisonError::into_inner);
+                let old = session.running.take();
+                session.restarts = server::RestartBudget::default();
+                session.last_used = Instant::now();
+                session.generation = session.generation.wrapping_add(1);
+                old
+            };
             // Termination waits on the child; never keep the session locked while waiting.
             drop(old);
         })
@@ -324,37 +405,76 @@ impl LocalService {
     /// initializer from publishing or launching a process after shutdown completes.
     fn initialize<T>(
         &self,
+        generation: u64,
+        cancelled: &AtomicBool,
         prepare: impl FnOnce() -> Result<T>,
         launch: impl FnOnce(T) -> Result<Running>,
     ) -> Result<(String, bool)> {
         let prepared = prepare()?;
         let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(LocalError::Closed);
-        }
+        self.check_initialization(&session, generation, cancelled)?;
         let running = launch(prepared)?;
+        if let Err(error) = self.check_initialization(&session, generation, cancelled) {
+            drop(session);
+            drop(running);
+            return Err(error);
+        }
         let endpoint = running.endpoint.clone();
         session.running = Some(running);
         Ok((endpoint, true))
+    }
+
+    fn check_initialization(&self, session: &Session, generation: u64, cancelled: &AtomicBool) -> Result<()> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(LocalError::Closed);
+        }
+        if session.generation != generation || cancelled.load(Ordering::SeqCst) {
+            return Err(LocalError::Cancelled);
+        }
+        Ok(())
+    }
+
+    async fn check_port(self: &Arc<Self>, generation: u64) -> Result<bool> {
+        let service = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if service.closed.load(Ordering::SeqCst) {
+                return Err(LocalError::Closed);
+            }
+            let mut session = service.session.lock().unwrap_or_else(PoisonError::into_inner);
+            if session.generation != generation {
+                return Err(LocalError::Cancelled);
+            }
+            session.running.as_mut().ok_or(LocalError::Crash)?.process.port_ready()
+        })
+        .await
+        .map_err(|_| LocalError::Port)?
     }
     async fn endpoint(self: &Arc<Self>, profile: &Profile) -> Result<String> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(LocalError::Closed);
         }
         let config = self.settings.current().config.local.clone();
-        let root = self.root(&config)?;
+        let root = self.models_root(&config)?;
         let model = MODELS.iter().find(|a| a.id == profile.model).copied().ok_or(LocalError::Unknown)?;
         let service = self.clone();
-        let config2 = config.clone();
+        let mut initialization = Initialization::begin(self.session.clone());
+        let generation = initialization.generation;
+        let cancelled = initialization.cancelled.clone();
         let endpoint = tokio::task::spawn_blocking(move || {
             let previous = {
                 let mut session = service.session.lock().unwrap_or_else(PoisonError::into_inner);
+                service.check_initialization(&session, generation, &cancelled)?;
                 if let Some(running) = session.running.as_mut() {
-                    if running.model == model.id && running.config == config2 && running.root == root {
-                        if running.process.alive() {
-                            return Ok((running.endpoint.clone(), !running.ready));
+                    if running.model == model.id && running.config == config && running.root == root {
+                        let alive = running.process.alive();
+                        if alive && running.ready {
+                            if !running.process.port_ready()? {
+                                return Err(LocalError::Port);
+                            }
+                            return Ok((running.endpoint.clone(), false));
+                        } else if !alive {
+                            session.restarts.crashed()?;
                         }
-                        session.restarts.crashed()?;
                     } else {
                         session.restarts = server::RestartBudget::default();
                     }
@@ -363,28 +483,35 @@ impl LocalService {
             };
             drop(previous);
             service.initialize(
+                generation,
+                &cancelled,
                 || {
-                    let exe = runtime::find_server(&root.join("bin").join(&config2.build))?
-                        .ok_or(LocalError::NotInstalled)?;
+                    let is_cancelled = || cancelled.load(Ordering::SeqCst) || service.closed.load(Ordering::SeqCst);
+                    let bin = service.runtime_root();
+                    let build = bin.join(&config.build);
                     let model_path = root.join("models").join(model.file);
-                    if !model_path.is_file() {
+                    if !model_path.is_file() || !build.exists() {
                         return Err(LocalError::NotInstalled);
                     }
-                    download::verify(&model_path, &model)?;
+                    if !runtime::plain_directory(&bin) {
+                        return Err(LocalError::RuntimeIntegrity);
+                    }
+                    download::verify(&model_path, &model, is_cancelled)?;
+                    let exe = runtime::verify_runtime(&build, is_cancelled)?;
                     let port = server::free_port()?;
                     let threads =
-                        if config2.threads == 0 { service.hardware().physical_cores.max(1) } else { config2.threads };
+                        if config.threads == 0 { service.hardware().physical_cores.max(1) } else { config.threads };
                     Ok((exe, model_path, port, threads))
                 },
                 |(exe, model_path, port, threads)| {
-                    let process = server::Process::launch(&exe, &model_path, port, threads, config2.gpu)?;
+                    let process = server::Process::launch(&exe, &model_path, port, threads, config.gpu)?;
                     let endpoint = format!("http://127.0.0.1:{port}");
                     Ok(Running {
                         ready: false,
                         process,
                         endpoint: endpoint.clone(),
                         model: model.id.into(),
-                        config: config2.clone(),
+                        config: config.clone(),
                         root: root.clone(),
                     })
                 },
@@ -399,38 +526,22 @@ impl LocalService {
                 .build()
                 .map_err(|_| LocalError::Launch)?;
             let url = format!("{}/health", endpoint.0);
-            let result = server::readiness(Duration::from_secs(180), || async {
-                if self.closed.load(Ordering::SeqCst) {
-                    return Err(LocalError::Closed);
+            server::readiness(Duration::from_secs(180), || async {
+                if !self.check_port(generation).await? {
+                    return Ok(false);
                 }
-                if !self
-                    .session
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .running
-                    .as_mut()
-                    .is_some_and(|r| r.process.alive())
+                if !client.get(&url).timeout(Duration::from_secs(2)).send().await.is_ok_and(|r| r.status().is_success())
                 {
-                    return Err(LocalError::Crash);
+                    return Ok(false);
                 }
-                Ok(client.get(&url).timeout(Duration::from_secs(2)).send().await.is_ok_and(|r| r.status().is_success()))
+                self.check_port(generation).await
             })
-            .await;
-            if result.is_err() {
-                let session = self.session.clone();
-                tokio::task::spawn_blocking(move || {
-                    if let Some(running) = session.lock().unwrap_or_else(PoisonError::into_inner).running.as_mut() {
-                        running.process.terminate();
-                    }
-                })
-                .await
-                .map_err(|_| LocalError::Io)?;
-            }
-            result?;
-            if let Some(running) = self.session.lock().unwrap_or_else(PoisonError::into_inner).running.as_mut() {
-                running.ready = true;
-            }
+            .await?;
+            let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+            self.check_initialization(&session, generation, &initialization.cancelled)?;
+            session.running.as_mut().ok_or(LocalError::Crash)?.ready = true;
         }
+        initialization.complete = true;
         Ok(endpoint.0)
     }
     pub async fn transcribe(
@@ -447,13 +558,12 @@ impl LocalService {
                         || !r.process.alive()
                         || r.config != self.settings.current().config.local
                 });
-            if needs_loading {
+            let loading = needs_loading.then(|| {
                 self.loading(true);
-            }
+                Loading(self)
+            });
             let endpoint = self.endpoint(profile).await;
-            if needs_loading {
-                self.loading(false);
-            }
+            drop(loading);
             let endpoint = endpoint.map_err(provider_error)?;
             let mut resolved = profile.clone();
             resolved.base_url = endpoint;
@@ -543,7 +653,10 @@ fn artifact(id: &str) -> Result<(Artifact, download::Source)> {
     MODELS.iter().find(|a| a.id == id).copied().map(|a| (a, download::Source::Model)).ok_or(LocalError::Unknown)
 }
 fn provider_error(error: LocalError) -> ProviderError {
-    ProviderError::Network(error.to_string())
+    match error {
+        LocalError::RuntimeIntegrity => ProviderError::LocalRuntimeIntegrity,
+        _ => ProviderError::Network(error.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -660,9 +773,14 @@ mod tests {
         let (service, alive) = fake_service(dir.path(), "http://127.0.0.1:1".into());
         let (entered, entering) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
+        let initialization = Initialization::begin(service.session.clone());
+        let generation = initialization.generation;
+        let cancelled = initialization.cancelled.clone();
         let initializer = service.clone();
         let worker = tokio::task::spawn_blocking(move || {
             initializer.initialize(
+                generation,
+                &cancelled,
                 || {
                     let _ = entered.send(());
                     blocked.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -679,6 +797,44 @@ mod tests {
         assert!(!alive.load(Ordering::SeqCst));
         assert!(matches!(worker.await.unwrap(), Err(LocalError::Closed)));
         assert!(service.session.lock().unwrap().running.is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelled_initialization_cannot_replace_a_newer_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let (service, alive) = fake_service(dir.path(), "http://127.0.0.1:1".into());
+        let (entered, entering) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let abandoned = Initialization::begin(service.session.clone());
+        let generation = abandoned.generation;
+        let cancelled = abandoned.cancelled.clone();
+        let initializer = service.clone();
+        let worker = tokio::task::spawn_blocking(move || {
+            initializer.initialize(
+                generation,
+                &cancelled,
+                || {
+                    let _ = entered.send(());
+                    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Ok(())
+                },
+                |()| panic!("cancelled preparation must not launch"),
+            )
+        });
+        entering.await.unwrap();
+        drop(abandoned);
+        let mut newer = Initialization::begin(service.session.clone());
+        let endpoint = {
+            let mut session = service.session.lock().unwrap();
+            let running = session.running.as_mut().unwrap();
+            running.endpoint = "http://127.0.0.1:2".into();
+            running.endpoint.clone()
+        };
+        newer.complete = true;
+        release.send(()).unwrap();
+        assert!(matches!(worker.await.unwrap(), Err(LocalError::Cancelled)));
+        assert_eq!(service.session.lock().unwrap().running.as_ref().unwrap().endpoint, endpoint);
+        assert!(alive.load(Ordering::SeqCst));
     }
     /// Regression: `start_background` runs from Tauri `setup` on the main thread, outside any
     /// Tokio runtime. A plain `#[test]` (no runtime entered) must not panic.

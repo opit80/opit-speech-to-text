@@ -4,7 +4,7 @@ pub mod audio_store;
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 
 pub use audio_store::AudioStore;
@@ -133,9 +133,13 @@ impl HistoryStore {
     fn init(mut conn: Connection) -> Result<Self, HistoryError> {
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version < SCHEMA_VERSION {
-            // One transaction, idempotent statements: a crash mid-setup can neither
-            // leave a half schema behind nor block the next start.
-            let tx = conn.transaction()?;
+            // Serialize migrations and recheck after a concurrent opener finishes.
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version >= SCHEMA_VERSION {
+                tx.commit()?;
+                return Ok(Self { conn });
+            }
             let existing: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dictations')",
                 [],
@@ -397,8 +401,19 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Dictation> {
 
 fn safe_error_code(code: Option<&str>) -> Option<&str> {
     code.map(|code| match code {
-        "invalid_key" | "too_large" | "rate_limited" | "server" | "network" | "timeout" | "bad_response"
-        | "rejected" | "audio" | "cancelled" => code,
+        "invalid_key"
+        | "payment_required"
+        | "too_large"
+        | "rate_limited"
+        | "server"
+        | "network"
+        | "timeout"
+        | "bad_response"
+        | "rejected"
+        | "audio"
+        | "cancelled"
+        | "local_runtime_integrity"
+        | "ask_directory" => code,
         _ => "rejected",
     })
 }
@@ -414,6 +429,31 @@ pub fn fts_query(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_opens_migrate_a_database_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let lock = Connection::open(&path).unwrap();
+        lock.execute_batch("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;").unwrap();
+        let barrier = std::sync::Barrier::new(5);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        assert_eq!(HistoryStore::open(&path).unwrap().recent(10, None).unwrap().len(), 0);
+                    })
+                })
+                .collect();
+            barrier.wait();
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            lock.execute_batch("COMMIT").unwrap();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+        });
+    }
 
     #[test]
     fn correcting_text_preserves_recognition_and_updates_fts_across_reopen() {
@@ -688,6 +728,25 @@ mod tests {
         failed.error_code = Some("private provider body");
         let id = store.insert(&failed).unwrap();
         assert_eq!(store.get(id).unwrap().unwrap().error_code.as_deref(), Some("rejected"));
+    }
+
+    #[test]
+    fn payment_required_round_trips_through_sqlite_insert_and_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let store = HistoryStore::open(&path).unwrap();
+        let mut failed = entry("", "", 123);
+        failed.status = TranscriptStatus::Failed;
+        failed.error_code = Some("payment_required");
+        let inserted = store.insert(&failed).unwrap();
+        let replaced = store.insert(&entry("", "", 456)).unwrap();
+        assert!(store.replace(replaced, &failed, false).unwrap());
+        drop(store);
+
+        let store = HistoryStore::open(&path).unwrap();
+        for id in [inserted, replaced] {
+            assert_eq!(store.get(id).unwrap().unwrap().error_code.as_deref(), Some("payment_required"));
+        }
     }
 
     #[test]

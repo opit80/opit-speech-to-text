@@ -1,5 +1,5 @@
 import type { MessageKey } from "../../lib/i18n";
-import type { AudioFormat, Profile, ProviderKind } from "../../lib/bridge/types";
+import type { AppConfig, AudioFormat, Profile, ProviderKind } from "../../lib/bridge/types";
 
 /** How each provider kind is named in the profile form. */
 export const PROVIDER_KEYS: Record<ProviderKind, MessageKey> = {
@@ -26,7 +26,7 @@ export function storedAudioFormat(provider: ProviderKind, format: AudioFormat): 
 
 const TURKISH: Record<string, string> = { ç: "c", ğ: "g", ı: "i", i̇: "i", ö: "o", ş: "s", ü: "u" };
 
-/** Lowercase ASCII id: Turkish letters folded, anything else → "-". Also used as the key name. */
+/** Lowercase ASCII id: Turkish letters folded, anything else → "-". */
 export function slugify(name: string): string {
   const folded = name
     .toLocaleLowerCase("tr-TR")
@@ -41,6 +41,19 @@ export function uniqueProfileId(name: string, existingIds: string[]): string {
   const base = slugify(name);
   if (!existingIds.includes(base)) return base;
   for (let n = 2; ; n++) if (!existingIds.includes(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+export function profileKeyNonce(): string {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) => word.toString(16).padStart(8, "0")).join("");
+}
+
+export function newProfileKeyRef(id: string, config: AppConfig, nonce: string): string {
+  // Translation shares the cleanup connection and its key reference.
+  const refs = [
+    ...config.profiles.map((profile) => profile.api_key_ref),
+    config.cleanup.api_key_ref, config.ask.api_key_ref,
+  ].flatMap((ref) => ref === null ? [] : [ref.toLowerCase()]);
+  return uniqueProfileId(`profile-${id}-${nonce}`, refs);
 }
 
 /**

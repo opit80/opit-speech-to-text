@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use opit_core::pipeline::PipelineError;
 use opit_core::provider::ProviderError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +24,9 @@ pub enum ErrorKind {
     Timeout,
     BadResponse,
     Rejected,
+    AskDirectory,
+    LocalRuntimeIntegrity,
+    InsecureEndpoint,
     Audio,
     Microphone,
     Credentials,
@@ -32,7 +35,7 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    pub const ALL: [ErrorKind; 16] = [
+    pub const ALL: [ErrorKind; 19] = [
         ErrorKind::MissingKey,
         ErrorKind::InvalidKey,
         ErrorKind::PaymentRequired,
@@ -44,6 +47,9 @@ impl ErrorKind {
         ErrorKind::Timeout,
         ErrorKind::BadResponse,
         ErrorKind::Rejected,
+        ErrorKind::AskDirectory,
+        ErrorKind::LocalRuntimeIntegrity,
+        ErrorKind::InsecureEndpoint,
         ErrorKind::Audio,
         ErrorKind::Microphone,
         ErrorKind::Credentials,
@@ -55,7 +61,11 @@ impl ErrorKind {
     pub fn needs_settings(self) -> bool {
         matches!(
             self,
-            ErrorKind::MissingKey | ErrorKind::InvalidKey | ErrorKind::ModelNotFound | ErrorKind::Credentials
+            ErrorKind::MissingKey
+                | ErrorKind::InvalidKey
+                | ErrorKind::ModelNotFound
+                | ErrorKind::Credentials
+                | ErrorKind::InsecureEndpoint
         )
     }
 }
@@ -73,6 +83,7 @@ impl From<opit_core::cleanup::CleanupError> for ErrorKind {
             Network => Self::Network,
             Timeout => Self::Timeout,
             Rejected => Self::Rejected,
+            InsecureEndpoint => Self::InsecureEndpoint,
             BadResponse | Truncated => Self::BadResponse,
         }
     }
@@ -89,6 +100,7 @@ impl From<&ProviderError> for ErrorKind {
             ProviderError::Network(_) => ErrorKind::Network,
             ProviderError::Timeout => ErrorKind::Timeout,
             ProviderError::BadResponse(_) => ErrorKind::BadResponse,
+            ProviderError::LocalRuntimeIntegrity => ErrorKind::LocalRuntimeIntegrity,
         }
     }
 }
@@ -121,10 +133,18 @@ pub enum DictationState {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelAction {
+    Cancel,
+    SkipCleanup,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DictationStatus {
     #[serde(flatten)]
     pub state: DictationState,
+    pub cancel_action: Option<CancelAction>,
     /// Audio of the last failed dictation is kept; "Try again" resends it.
     pub can_retry: bool,
     /// Finished recordings waiting behind the current processing item.
@@ -136,14 +156,22 @@ pub struct DictationStatus {
 
 impl Default for DictationStatus {
     fn default() -> Self {
-        Self { state: DictationState::Idle, can_retry: false, waiting: 0, paused: false, retry_wait: None }
+        Self {
+            state: DictationState::Idle,
+            cancel_action: None,
+            can_retry: false,
+            waiting: 0,
+            paused: false,
+            retry_wait: None,
+        }
     }
 }
 
 impl<P: Providers> Controller<P> {
     pub(super) fn show_progress(&self) {
         let lang = self.env.settings.current().lang;
-        let text = match &self.phase {
+        let mut text = match &self.phase {
+            _ if self.preparing.is_some() => lang.voice_preparing().into(),
             Phase::Transcribing { asking: true, job, .. } => {
                 job.settings.lang.asking(job.settings.config.ask.agent.name(), job.started.elapsed().as_secs())
             }
@@ -151,9 +179,15 @@ impl<P: Providers> Controller<P> {
                 lang.cleaning_skippable().into()
             }
             Phase::Transcribing { cleaning: true, .. } => lang.cleaning().into(),
+            Phase::Persisting { cleaning: true, .. } => lang.cleaning().into(),
             Phase::Transcribing { progress: Some(progress), .. } => lang.retry_wait(*progress),
             _ => lang.transcribing().into(),
         };
+        if let Some((deadline, style)) = &self.style_toast
+            && tokio::time::Instant::now() < *deadline
+        {
+            text = format!("{text} · {}", lang.style_name(style));
+        }
         let view = view(Tone::Busy, text, None);
         #[cfg(target_os = "linux")]
         let view = OverlayView {
@@ -205,7 +239,11 @@ impl<P: Providers> Controller<P> {
         if let Some(r) = &self.recording {
             let label = if r.paused { r.settings.lang.recording_paused() } else { r.label };
             let max = Duration::from_secs(u64::from(r.settings.config.recording.max_seconds));
-            let remaining = if r.paused { r.remaining } else { r.remaining.saturating_sub(r.resumed_at.elapsed()) };
+            let remaining = if r.paused {
+                r.remaining
+            } else {
+                r.limit.deadline.saturating_duration_since(tokio::time::Instant::now())
+            };
             let label = if r.voice.is_some() {
                 if r.paused { format!("{} · {}", r.label, label) } else { label.to_string() }
             } else {
@@ -248,6 +286,7 @@ impl<P: Providers> Controller<P> {
         }
         let status = DictationStatus {
             state,
+            cancel_action: self.cancel_action(),
             can_retry: self.is_idle() && self.retry.is_some(),
             waiting: self.waiting.len(),
             paused: self.recording.as_ref().is_some_and(|r| r.paused),
@@ -308,6 +347,7 @@ mod tests {
     fn status_serializes_flat_for_the_ui() {
         let status = DictationStatus {
             state: DictationState::Error { kind: ErrorKind::Network, message: "Ağ hatası".into() },
+            cancel_action: None,
             can_retry: true,
             waiting: 2,
             paused: false,
@@ -316,9 +356,12 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"state":"error","kind":"network","message":"Ağ hatası","can_retry":true,"waiting":2,"paused":false})
+            serde_json::json!({"state":"error","kind":"network","message":"Ağ hatası","cancel_action":null,"can_retry":true,"waiting":2,"paused":false})
         );
         let idle = serde_json::to_value(DictationStatus::default()).unwrap();
-        assert_eq!(idle, serde_json::json!({"state":"idle","can_retry":false,"waiting":0,"paused":false}));
+        assert_eq!(
+            idle,
+            serde_json::json!({"state":"idle","cancel_action":null,"can_retry":false,"waiting":0,"paused":false})
+        );
     }
 }

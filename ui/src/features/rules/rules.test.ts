@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { budgetLevel, hasInlineComments } from "./rules";
+import { budgetLevel, hasInlineComments, ruleCorrections } from "./rules";
+
+describe("rule table corrections", () => {
+  it("preserves commas inside a variant and excludes incomplete fields", () => {
+    expect(ruleCorrections([
+      { canonical: "Alpha", variants: [{ text: " alpha, beta " }, { text: " " }] },
+      { canonical: "Alpha", variants: [{ text: "alpha b" }] },
+      { canonical: "", variants: [{ text: "ignored" }] },
+    ])).toEqual({ Alpha: ["alpha, beta", "alpha b"] });
+  });
+});
 
 describe("hasInlineComments", () => {
   it("ignores the leading comment block", () => {

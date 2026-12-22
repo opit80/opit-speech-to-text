@@ -286,7 +286,7 @@
     <DictationControl status={app.status} busy={actionBusy} disabled={profileBusy} feedbackVisible={app.status.state === "error" || !!actionError}
       shortcut={formatCombo(app.config?.hotkey.keys ?? [], app.lang, app.capabilities?.platform)}
       shortcutEnabled={app.config?.hotkey.enabled ?? false} mode={app.capabilities?.platform === "linux" && !app.capabilities.shortcut_release ? "toggle" : app.config?.hotkey.mode ?? "toggle"}
-      ontoggle={() => void runDictation(api.toggleDictation)} oncancel={() => void runDictation(api.cancelDictation)}>
+      ontoggle={() => void runDictation(api.toggleDictation)} oncancel={(action) => void runDictation(() => api.cancelDictation(action))}>
       {#snippet feedback()}
       {#if app.status.state === "error"}
         <Banner tone="error">

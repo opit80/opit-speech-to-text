@@ -8,8 +8,8 @@ use crate::events;
 use super::{Core, Result};
 
 #[tauri::command]
-pub(super) async fn file_pick(app: AppHandle) -> Result<crate::file_jobs::FileState> {
-    crate::file_jobs::pick(app).await
+pub(super) async fn file_pick(app: AppHandle, confirmed_revision: Option<u64>) -> Result<crate::file_jobs::FileState> {
+    crate::file_jobs::pick(app, confirmed_revision).await
 }
 
 #[tauri::command]
@@ -22,8 +22,9 @@ pub(super) fn file_start(
     app: AppHandle,
     core: Core<'_>,
     options: crate::file_jobs::FileOptions,
+    confirmed_revision: Option<u64>,
 ) -> Result<crate::file_jobs::FileState> {
-    crate::file_jobs::start(app, core.inner().clone(), options)
+    crate::file_jobs::start(app, core.inner().clone(), options, confirmed_revision)
 }
 
 #[tauri::command]

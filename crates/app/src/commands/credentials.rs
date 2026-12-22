@@ -8,13 +8,22 @@ pub(super) async fn has_api_key(core: Core<'_>, key_ref: String) -> Result<bool>
 }
 
 #[tauri::command]
-pub(super) async fn set_api_key(core: Core<'_>, key_ref: String, key: String) -> Result<()> {
-    blocking(core.inner().clone(), move |core| core.set_api_key(&key_ref, &key)).await
+pub(super) async fn set_api_key(
+    core: Core<'_>,
+    key_ref: String,
+    key: String,
+    owner: crate::app_core::KeyOwner,
+) -> Result<()> {
+    blocking(core.inner().clone(), move |core| core.set_api_key(&owner, &key_ref, &key)).await
 }
 
 #[tauri::command]
-pub(super) async fn delete_api_key(core: Core<'_>, key_ref: String) -> Result<()> {
-    blocking(core.inner().clone(), move |core| core.delete_api_key(&key_ref)).await
+pub(super) async fn delete_api_key(
+    core: Core<'_>,
+    key_ref: String,
+    owner: Option<crate::app_core::KeyOwner>,
+) -> Result<()> {
+    blocking(core.inner().clone(), move |core| core.delete_api_key(&key_ref, owner.as_ref())).await
 }
 
 /// `api_key: null` tests with the stored key.

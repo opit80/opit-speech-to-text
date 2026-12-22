@@ -57,6 +57,7 @@
   let editBusy = $state(false);
   let editError = $state<string | null>(null);
   let editInput = $state<HTMLTextAreaElement>();
+  let searchInput = $state<HTMLInputElement>();
   // Rows edited while this page is open (the row data has no "edited" flag).
   let editedIds = $state<number[]>([]);
   // Suggestions from the last saved edit, offered once in LearningDialog.
@@ -115,7 +116,7 @@
     let stopUpdated: (() => void) | undefined;
     onHistoryUpdated((id) => {
       if (disposed) return;
-      // The pending save replaces the row from its own response.
+      // The pending save reconciles the list from its own response.
       if (editBusy && editingId === id) return;
       if (mutationBusy) { refreshPending = true; return; }
       // An edit can change whether a row matches the search, so a search always reruns.
@@ -262,7 +263,7 @@
 
   async function focusEditButton(id: number) {
     await tick();
-    if (!disposed) document.querySelector<HTMLElement>(`[data-edit-row="${id}"]`)?.focus();
+    if (!disposed) (document.querySelector<HTMLElement>(`[data-edit-row="${id}"]`) ?? searchInput)?.focus();
   }
 
   async function startEdit(row: Dictation) {
@@ -296,9 +297,11 @@
     try {
       const { dictation, suggestions } = await api.historyUpdateText(id, text);
       if (disposed) return;
-      rows = rows.map((item) => item.id === id ? dictation : item);
       if (!editedIds.includes(id)) editedIds = [...editedIds, id];
       editingId = null;
+      if (query) await load(query, generation);
+      else rows = rows.map((item) => item.id === id ? dictation : item);
+      if (disposed) return;
       toast(t("common.saved"));
       if (suggestions.length && canLearnFrom(dictation) && app.config?.learning.enabled !== false) { offerRow = id; offer = suggestions; }
       else await focusEditButton(id);
@@ -370,7 +373,7 @@
   <div class="stack">
     <Field label={t("history.search_label")}>
       {#snippet children(id)}
-        <input {id} type="search" bind:value={query} placeholder={t("history.search")} disabled={mutationBusy}
+        <input {id} type="search" bind:this={searchInput} bind:value={query} placeholder={t("history.search")} disabled={mutationBusy}
           onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); query = ""; } }} />
       {/snippet}
     </Field>

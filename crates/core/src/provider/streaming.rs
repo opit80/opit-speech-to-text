@@ -98,6 +98,7 @@ impl Assembly {
                     // the recorded audio remains available to the batch retry ladder.
                     "Error" => return Err(bad_response()),
                     "Results" => {}
+                    "Metadata" => return Ok(ParsedUpdate { live: None, final_ack: true }),
                     _ => return Ok(ParsedUpdate { live: None, final_ack: false }),
                 }
                 if let Some(language) = value["channel"]["detected_language"].as_str() {
@@ -106,7 +107,7 @@ impl Assembly {
                 (
                     value["channel"]["alternatives"][0]["transcript"].as_str().ok_or_else(bad_response)?,
                     value["is_final"].as_bool().unwrap_or(false),
-                    value["from_finalize"].as_bool().unwrap_or(false),
+                    false,
                 )
             }
             _ => return Err(bad_response()),
@@ -264,10 +265,19 @@ impl WebSocketSession {
         Ok(Box::new(Self { socket, provider: profile.provider, assembly: Assembly::default() }))
     }
 
-    async fn read(&mut self) -> Result<ParsedUpdate, ProviderError> {
+    async fn read(&mut self, draining: bool) -> Result<ParsedUpdate, ProviderError> {
         match self.socket.next().await {
             Some(Ok(Message::Text(body))) => self.assembly.parse(self.provider, &body),
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => Ok(ParsedUpdate { live: None, final_ack: false }),
+            Some(Ok(Message::Close(frame)))
+                if draining
+                    && frame
+                        .as_ref()
+                        .is_none_or(|frame| frame.code == tungstenite::protocol::frame::coding::CloseCode::Normal) =>
+            {
+                let _ = self.socket.flush().await;
+                Ok(ParsedUpdate { live: None, final_ack: true })
+            }
             Some(Ok(_)) | None => Err(socket_error(tungstenite::Error::ConnectionClosed)),
             Some(Err(error)) => Err(socket_error(error)),
         }
@@ -294,7 +304,7 @@ impl LiveSession for WebSocketSession {
         })
     }
     fn next_update(&mut self) -> LiveFuture<'_, Option<LiveUpdate>> {
-        Box::pin(async { Ok(self.read().await?.live) })
+        Box::pin(async { Ok(self.read(false).await?.live) })
     }
     fn keep_alive(&mut self) -> LiveFuture<'_, ()> {
         Box::pin(async {
@@ -310,24 +320,23 @@ impl LiveSession for WebSocketSession {
     fn finish(mut self: Box<Self>) -> LiveFuture<'static, RawTranscript> {
         Box::pin(async move {
             tokio::time::timeout(Duration::from_secs(4), async {
-                if self.provider == ProviderKind::Elevenlabs {
+                let draining = self.provider == ProviderKind::Deepgram;
+                if !draining {
                     self.chunk(&[], true).await?;
                 } else {
-                    self.socket
-                        .send(Message::Text(json!({"type":"Finalize"}).to_string().into()))
-                        .await
-                        .map_err(socket_error)?;
-                }
-                loop {
-                    if self.read().await?.final_ack {
-                        break;
+                    // Finalize may emit no acknowledgment when there is nothing left to commit.
+                    // CloseStream flushes pending results and then sends terminal metadata.
+                    for kind in ["Finalize", "CloseStream"] {
+                        self.socket
+                            .send(Message::Text(json!({"type":kind}).to_string().into()))
+                            .await
+                            .map_err(socket_error)?;
                     }
                 }
-                if self.provider == ProviderKind::Deepgram {
-                    self.socket
-                        .send(Message::Text(json!({"type":"CloseStream"}).to_string().into()))
-                        .await
-                        .map_err(socket_error)?;
+                loop {
+                    if self.read(draining).await?.final_ack {
+                        break;
+                    }
                 }
                 let _ = self.socket.close(None).await;
                 Ok(self.assembly.transcript())

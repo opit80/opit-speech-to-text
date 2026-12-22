@@ -49,7 +49,7 @@ fn elevenlabs_assembles_revisions_committed_segments_and_safe_errors() {
 }
 
 #[test]
-fn deepgram_only_accumulates_final_results_and_tracks_finalize_ack() {
+fn deepgram_only_accumulates_final_results_and_finishes_at_metadata() {
     let mut assembly = Assembly::default();
     for (text, final_result, ack, expected) in [
         ("draft", false, false, "draft"),
@@ -67,8 +67,9 @@ fn deepgram_only_accumulates_final_results_and_tracks_finalize_ack() {
             )
             .unwrap();
         assert_eq!(parsed.live.unwrap().text, expected);
-        assert_eq!(parsed.final_ack, ack);
+        assert!(!parsed.final_ack);
     }
+    assert!(assembly.parse(ProviderKind::Deepgram, r#"{"type":"Metadata"}"#).unwrap().final_ack);
     assert_eq!(assembly.transcript().text, "one two");
     for body in ["invalid private text", r#"{"type":"Results"}"#, r#"{"type":"Error","description":"private"}"#] {
         assert!(!assembly.parse(ProviderKind::Deepgram, body).err().unwrap().to_string().contains("private"));
@@ -155,10 +156,18 @@ async fn local_servers_verify_partial_audio_and_finish_handshakes_for_both_proto
                 let finish: Value =
                     serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
                 assert_eq!(finish["type"], "Finalize");
-                socket.send(Message::Text(json!({"type":"Results","is_final":true,"from_finalize":true,"channel":{"alternatives":[{"transcript":"final"}]}}).to_string().into())).await.unwrap();
                 let close: Value =
                     serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
                 assert_eq!(close["type"], "CloseStream");
+                socket
+                    .send(Message::Text(
+                        json!({"type":"Results","is_final":true,"channel":{"alternatives":[{"transcript":"final"}]}})
+                            .to_string()
+                            .into(),
+                    ))
+                    .await
+                    .unwrap();
+                socket.send(Message::Text(json!({"type":"Metadata"}).to_string().into())).await.unwrap();
             }
             let _ = socket.next().await;
         });

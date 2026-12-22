@@ -21,6 +21,7 @@ pub(super) fn cleanup_prompts() -> std::collections::BTreeMap<&'static str, &'st
 pub(super) struct CleanupTestResult {
     before: String,
     after: String,
+    style: String,
 }
 
 #[tauri::command]
@@ -28,10 +29,8 @@ pub(super) async fn test_cleanup(
     core: Core<'_>,
     config: opit_core::cleanup::CleanupConfig,
 ) -> Result<CleanupTestResult> {
-    let (client, system, before) = blocking(core.inner().clone(), move |core| core.cleanup_test_client(config)).await?;
-    let after = match client {
-        Some(client) => client.clean(&before, &system).await?,
-        None => before.clone(),
-    };
-    Ok(CleanupTestResult { before, after })
+    let (client, system, before, style) =
+        blocking(core.inner().clone(), move |core| core.cleanup_test_client(config)).await?;
+    let after = client.clean(&before, &system).await?;
+    Ok(CleanupTestResult { before, after, style })
 }

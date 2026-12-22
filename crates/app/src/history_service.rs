@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use opit_core::audio::TARGET_RATE;
 use opit_core::audio::encode::{encode_wav, to_pcm16};
@@ -129,21 +129,54 @@ impl HistorySink for HistoryService {
     }
 }
 
-/// Stand-in when `history.db` cannot be opened: dictation works, nothing is saved.
-pub struct DisabledHistory;
+/// Shares startup initialization with the controller and the history commands.
+#[derive(Default)]
+pub struct HistoryAccess(OnceLock<Option<Arc<HistoryService>>>);
 
-impl HistorySink for DisabledHistory {
-    fn record(
-        &self,
-        _entry: &NewDictation<'_>,
-        _audio: Option<&PreparedAudio>,
-        _max_entries: u32,
-    ) -> Result<i64, String> {
-        Err("history is unavailable".into())
+impl HistoryAccess {
+    pub fn start(db: PathBuf, audio: PathBuf, settings: crate::settings::SettingsHandle) -> Arc<Self> {
+        let access = Arc::new(Self::default());
+        let worker_access = access.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let opened = std::panic::catch_unwind(|| HistoryService::open(&db, audio));
+            let history = match opened {
+                Ok(Ok(history)) => Some(Arc::new(history)),
+                _ => {
+                    warn!("history database unavailable; dictations will not be saved");
+                    None
+                }
+            };
+            let _ = worker_access.0.set(history.clone());
+            if let Some(history) = history {
+                let retention_days = settings.current().config.history.audio_retention_days;
+                match history.purge_expired_audio(crate::now_ms(), retention_days) {
+                    Ok(0) => {}
+                    Ok(removed) => tracing::info!(removed, "expired audio files removed"),
+                    Err(_) => warn!("audio clean-up failed"),
+                }
+            }
+        });
+        access
     }
 
-    fn replace(&self, _id: i64, _entry: &NewDictation<'_>, _keep_audio: bool) -> Result<(), String> {
-        Err("history is unavailable".into())
+    /// Called from a blocking worker when the caller requires the database.
+    pub fn get(&self) -> Option<&Arc<HistoryService>> {
+        self.0.wait().as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn ready(history: Option<Arc<HistoryService>>) -> Arc<Self> {
+        Arc::new(Self(OnceLock::from(history)))
+    }
+}
+
+impl HistorySink for HistoryAccess {
+    fn record(&self, entry: &NewDictation<'_>, audio: Option<&PreparedAudio>, max_entries: u32) -> Result<i64, String> {
+        self.get().ok_or("history is unavailable")?.record(entry, audio, max_entries)
+    }
+
+    fn replace(&self, id: i64, entry: &NewDictation<'_>, keep_audio: bool) -> Result<(), String> {
+        self.get().ok_or("history is unavailable")?.replace(id, entry, keep_audio)
     }
 }
 
@@ -152,6 +185,18 @@ mod tests {
     use opit_core::pipeline::TranscriptStatus;
 
     use super::*;
+
+    #[test]
+    fn startup_publishes_history_or_reports_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = crate::settings::SettingsHandle::new(
+            crate::settings::Settings::build(opit_core::config::AppConfig::default(), None, None).0,
+        );
+        let access = HistoryAccess::start(dir.path().join("history.db"), dir.path().join("audio"), settings.clone());
+        assert!(access.get().unwrap().store().recent(10, None).unwrap().is_empty());
+        let inaccessible = HistoryAccess::start(dir.path().to_owned(), dir.path().join("audio"), settings);
+        assert!(inaccessible.get().is_none());
+    }
 
     fn entry(created_at_ms: i64) -> NewDictation<'static> {
         NewDictation {

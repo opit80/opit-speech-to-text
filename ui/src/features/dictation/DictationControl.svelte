@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
   import { t } from "../../lib/state/app.svelte";
   import type { MessageKey } from "../../lib/i18n";
-  import type { DictationState, DictationStatus, HotkeyMode } from "../../lib/bridge/types";
+  import type { CancelAction, DictationState, DictationStatus, HotkeyMode } from "../../lib/bridge/types";
   import Button from "../../lib/components/Button.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import InfoTip from "../../lib/components/InfoTip.svelte";
@@ -16,7 +16,7 @@
     shortcutEnabled: boolean;
     mode: HotkeyMode;
     ontoggle: () => void;
-    oncancel: () => void;
+    oncancel: (action: CancelAction) => void;
     feedback?: Snippet;
     feedbackVisible?: boolean;
   }
@@ -52,7 +52,14 @@
         <div class="wave" class:paused={status.paused} aria-hidden="true">{#each wave as height, i}<span style:height={`${height}px`} style:animation-delay={`${i * -0.11}s`}></span>{/each}</div>
       {/if}
     </div>
-    {#if recording || working}<div class="cancel"><Button variant="ghost" disabled={busy || disabled} aria-label={t("home.cancel")} onclick={oncancel}><Icon name="x" /></Button></div>{/if}
+    {#if status.cancel_action}
+      <div class="cancel">
+        <Button variant="ghost" disabled={busy || disabled} aria-label={t(status.cancel_action === "skip_cleanup" ? "home.skip_cleanup" : "home.cancel")}
+          onclick={() => { if (status.cancel_action) oncancel(status.cancel_action); }}>
+          {#if status.cancel_action === "skip_cleanup"}{t("home.skip_cleanup")}{:else}<Icon name="x" />{/if}
+        </Button>
+      </div>
+    {/if}
   </div>
   {#if feedback && feedbackVisible}<div class="feedback">{@render feedback()}</div>{/if}
   <div class="recorder-bottom">

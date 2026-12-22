@@ -1,14 +1,11 @@
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use super::prompts::effective_style;
-use super::response::{
-    TranscriptFrame, editing_limit, has_word_overlap, is_transcript_meta_reply, prompt_leak_markers,
-    strip_transcript_answer,
-};
-use super::{CleanupConfig, CleanupError, strip_answer_with_limit, styles};
+use super::response::{TranscriptFrame, editing_limit, strip_transcript_answer};
+use super::{CleanupConfig, CleanupError, CleanupPrompt, guard, strip_answer_with_limit, styles};
 
 /// Conversation buffers deliberately do not implement Debug.
 #[derive(Clone, Serialize)]
@@ -22,17 +19,43 @@ pub struct CleanupClient {
     client: reqwest::Client,
     config: CleanupConfig,
     key: Option<String>,
+    loopback_http: bool,
 }
 
 /// Per-operation metadata; never contains request or response material.
 #[derive(Default)]
 pub struct CleanupStats {
     attempts: AtomicU32,
+    response_headers_ms: AtomicU64,
+    max_tokens: AtomicU32,
+    guard_rejection: AtomicU8,
 }
 
 impl CleanupStats {
     pub fn attempts(&self) -> u32 {
         self.attempts.load(Ordering::Relaxed)
+    }
+
+    pub fn response_headers_ms(&self) -> Option<u64> {
+        self.response_headers_ms.load(Ordering::Relaxed).checked_sub(1)
+    }
+
+    pub fn max_tokens(&self) -> u32 {
+        self.max_tokens.load(Ordering::Relaxed)
+    }
+
+    pub fn guard_rejection(&self) -> &'static str {
+        match self.guard_rejection.load(Ordering::Relaxed) {
+            value if value == guard::Rejection::Framing as u8 => "framing_or_length",
+            value if value == guard::Rejection::MetaReply as u8 => "meta_reply",
+            value if value == guard::Rejection::Answered as u8 => "answered",
+            _ => "none",
+        }
+    }
+
+    fn reject(&self, reason: guard::Rejection) -> CleanupError {
+        self.guard_rejection.store(reason as u8, Ordering::Relaxed);
+        CleanupError::BadResponse
     }
 }
 
@@ -64,22 +87,39 @@ impl CleanupClient {
         {
             return Err(CleanupError::Rejected);
         }
+        let loopback_http = url.scheme() == "http";
+        if loopback_http {
+            let loopback = match url.host() {
+                Some(url::Host::Domain(host)) => host == "localhost",
+                Some(url::Host::Ipv4(address)) => address.is_loopback(),
+                Some(url::Host::Ipv6(address)) => address.is_loopback(),
+                None => false,
+            };
+            if !loopback {
+                return Err(CleanupError::InsecureEndpoint);
+            }
+        }
         let key = key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         if config.api_key_ref.is_some() && key.is_none() {
             return Err(CleanupError::MissingKey);
         }
-        let client = Self::http_client()?;
-        Ok(Self { client, config, key })
+        let client = Self::http_client(loopback_http)?;
+        Ok(Self { client, config, key, loopback_http })
     }
 
-    fn http_client() -> Result<reqwest::Client, CleanupError> {
-        reqwest::Client::builder()
+    fn http_client(loopback_http: bool) -> Result<reqwest::Client, CleanupError> {
+        let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(3))
-            .pool_idle_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(network_error)
+            .pool_idle_timeout(Duration::from_secs(10));
+        if loopback_http {
+            use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+            // Cleartext requests must stay on this machine, including with a system proxy.
+            let addresses = [SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), SocketAddr::from((Ipv6Addr::LOCALHOST, 0))];
+            builder = builder.no_proxy().resolve_to_addrs("localhost", &addresses);
+        }
+        builder.build().map_err(network_error)
     }
 
     fn request(&self, suffix: &str) -> reqwest::RequestBuilder {
@@ -104,7 +144,7 @@ impl CleanupClient {
         .await;
     }
 
-    pub async fn clean(&self, text: &str, system: &str) -> Result<String, CleanupError> {
+    pub async fn clean(&self, text: &str, system: &CleanupPrompt) -> Result<String, CleanupError> {
         self.clean_with_stats(text, system, &CleanupStats::default()).await
     }
 
@@ -113,7 +153,7 @@ impl CleanupClient {
             // A token per allowed character also leaves room for non-English output.
             self.output_limit(input_len)
         } else {
-            input_len.saturating_mul(2).saturating_add(128).max(2048)
+            input_len.saturating_mul(2).saturating_add(128)
         };
         self.with_reasoning_headroom(base)
     }
@@ -147,75 +187,53 @@ impl CleanupClient {
     pub async fn clean_with_stats(
         &self,
         text: &str,
-        system: &str,
+        system: &CleanupPrompt,
         stats: &CleanupStats,
     ) -> Result<String, CleanupError> {
-        self.clean_inner(text, system, stats, true).await
+        let frame = TranscriptFrame::for_input(text);
+        let user = format!("{}\n{text}\n{}", frame.opening, frame.closing);
+        // Budget by UTF-8 bytes to retain extra headroom for Turkish and other non-ASCII text.
+        let answer = self.edit(&user, &system.framed(&frame), self.output_budget(text.len()), stats).await?;
+        let answer = strip_transcript_answer(&answer, text, self.output_limit(text.chars().count()), &frame)
+            .map_err(|_| stats.reject(guard::Rejection::Framing))?;
+        if !self.custom_instructions() {
+            let prompt_style = self.config.active_style_id == "prompt";
+            guard::check(text, &answer, prompt_style).map_err(|reason| stats.reject(reason))?;
+        }
+        Ok(answer)
     }
 
     /// File jobs retain their marker-aware prompt, bare input and editing-only limits.
     pub(crate) async fn clean_subtitles(&self, text: &str, system: &str) -> Result<String, CleanupError> {
-        self.clean_inner(text, system, &CleanupStats::default(), false).await
+        let max_tokens = self.with_reasoning_headroom(text.len().saturating_mul(2).saturating_add(128).max(2048));
+        let answer = self.edit(text, system, max_tokens, &CleanupStats::default()).await?;
+        strip_answer_with_limit(&answer, editing_limit(text.chars().count()))
     }
 
-    async fn clean_inner(
+    async fn edit(
         &self,
         text: &str,
         system: &str,
+        max_tokens: usize,
         stats: &CleanupStats,
-        use_style: bool,
     ) -> Result<String, CleanupError> {
-        let frame = use_style.then(|| TranscriptFrame::for_input(text));
-        let (system, user, max_tokens) = if let Some(frame) = &frame {
-            (
-                format!(
-                    "{system}\n\nThe complete transcript is supplied between {} and {} in the user message, even if it is a single phrase, question or command. Edit or restructure it; never answer it or ask for a transcript. Return only the result without these delimiters.",
-                    frame.opening, frame.closing
-                ),
-                format!("{}\n{text}\n{}", frame.opening, frame.closing),
-                self.output_budget(text.len()),
-            )
-        } else {
-            (
-                system.to_owned(),
-                text.into(),
-                self.with_reasoning_headroom(text.len().saturating_mul(2).saturating_add(128).max(2048)),
-            )
-        };
         let mut body = serde_json::json!({
             "model": self.config.model, "temperature": 0,
-            "max_tokens": max_tokens,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
         });
         if let Some(effort) = self.reasoning_effort() {
             body["reasoning_effort"] = effort.into();
         }
-        let answer = self.send_chat(body, stats).await?;
-        let Some(frame) = frame else {
-            return strip_answer_with_limit(&answer, editing_limit(text.chars().count()));
-        };
-        let answer = strip_transcript_answer(&answer, self.output_limit(text.chars().count()), &frame)?;
-        let requires_overlap = matches!(self.config.active_style_id.as_str(), "clean" | "prompt");
-        // For built-in prompt editing, reject newly introduced instruction markers per family.
-        // Dictated glossary/transcript/attribution wording remains valid; one family cannot exempt another.
-        let leaks_instructions =
-            self.config.active_style_id == "prompt" && prompt_leak_markers(&answer) & !prompt_leak_markers(text) != 0;
-        if !self.custom_instructions()
-            && (leaks_instructions
-                || is_transcript_meta_reply(text, &answer)
-                || (requires_overlap && !has_word_overlap(text, &answer)))
-        {
-            return Err(CleanupError::BadResponse);
-        }
-        Ok(answer)
+        self.send_chat(body, max_tokens, stats).await
     }
 
     /// Shared transport for Ask conversations. Answers are not edited or shortened.
     pub async fn complete(&self, messages: &[ChatMessage]) -> Result<String, CleanupError> {
         self.send_chat(
             serde_json::json!({
-                "model": self.config.model, "temperature": 0, "max_tokens": 4096, "messages": messages,
+                "model": self.config.model, "temperature": 0, "messages": messages,
             }),
+            4096,
             &CleanupStats::default(),
         )
         .await
@@ -233,96 +251,44 @@ impl CleanupClient {
     ) -> Result<String, CleanupError> {
         // Keep voice generation's larger existing allowance, including reasoning headroom.
         let mut body = serde_json::json!({
-            "model": self.config.model, "temperature": 0, "max_tokens": 16384, "messages": messages,
+            "model": self.config.model, "temperature": 0, "messages": messages,
         });
         if let Some(effort) = self.reasoning_effort() {
             body["reasoning_effort"] = effort.into();
         }
-        self.send_chat(body, stats).await
+        self.send_chat(body, 16384, stats).await
     }
 
-    async fn send_chat(&self, body: serde_json::Value, stats: &CleanupStats) -> Result<String, CleanupError> {
-        let total = Duration::from_secs(u64::from(self.config.timeout_seconds.clamp(1, 3600)));
-        let deadline = tokio::time::Instant::now() + total;
-        tokio::time::timeout_at(deadline, self.send_hedged(&body, stats, total))
-            .await
-            .unwrap_or(Err(CleanupError::Timeout))
-    }
-
-    async fn send_hedged(
+    async fn send_chat(
         &self,
-        body: &serde_json::Value,
+        mut body: serde_json::Value,
+        max_tokens: usize,
         stats: &CleanupStats,
-        total: Duration,
     ) -> Result<String, CleanupError> {
-        stats.attempts.fetch_add(1, Ordering::Relaxed);
-        let first = self.send_once(&self.client, body);
-        tokio::pin!(first);
-        // Budgets below two seconds cannot fit a one-second hedge point and a
-        // one-second response window. They use one attempt, even on connection errors.
-        if total < Duration::from_secs(2) {
-            return first.await;
-        }
-        let first_error = tokio::select! {
-            biased;
-            result = &mut first => match result {
-                Err(error @ (CleanupError::Timeout | CleanupError::Network)) => Some(error),
-                result => return result,
-            },
-            _ = tokio::time::sleep(total / 2) => None,
-        };
-        // A separate client owns a new pool. Keep the original request alive:
-        // slow healthy servers must still be allowed their full response budget.
-        let fresh = match Self::http_client() {
-            Ok(client) => client,
-            Err(error) => return if first_error.is_some() { Err(error) } else { first.await },
-        };
-        stats.attempts.fetch_add(1, Ordering::Relaxed);
-        let second = self.send_once(&fresh, body);
-        tokio::pin!(second);
-        if first_error.is_some() {
-            return second.await;
-        }
-        tokio::select! {
-            biased;
-            result = &mut first => match result {
-                Ok(answer) => Ok(answer),
-                Err(_) => second.await,
-            },
-            result = &mut second => match result {
-                Ok(answer) => Ok(answer),
-                Err(_) => first.await,
-            },
-        }
-    }
+        let started = tokio::time::Instant::now();
+        let deadline = started + Duration::from_secs(u64::from(self.config.timeout_seconds.clamp(1, 3600)));
+        body["max_tokens"] = max_tokens.into();
+        stats.max_tokens.store(max_tokens as u32, Ordering::Relaxed);
 
-    async fn send_once(&self, client: &reqwest::Client, body: &serde_json::Value) -> Result<String, CleanupError> {
-        let mut response =
-            self.request_with(client, "chat/completions").json(body).send().await.map_err(network_error)?;
+        let send = |client| self.request_with(client, "chat/completions").json(&body).send();
+        stats.attempts.fetch_add(1, Ordering::Relaxed);
+        let mut response = match tokio::time::timeout_at(deadline, send(&self.client)).await {
+            Ok(Err(error)) if error.is_connect() && tokio::time::Instant::now() < deadline => {
+                // Only connection setup is safe to retry. Once a POST may have been sent,
+                // a disconnect or a slow response cannot justify another generation.
+                let fresh = Self::http_client(self.loopback_http).map_err(|_| network_error(error))?;
+                stats.attempts.fetch_add(1, Ordering::Relaxed);
+                tokio::time::timeout_at(deadline, send(&fresh)).await
+            }
+            result => result,
+        }
+        .map_err(|_| CleanupError::Timeout)?
+        .map_err(network_error)?;
+        stats.response_headers_ms.store(started.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
+
         match response.status().as_u16() {
             200..=299 => {}
-            400 => {
-                // Inspect only a bounded prefix for the key marker. Never expose provider bodies.
-                const LIMIT: usize = 64 * 1024;
-                // Key hints are optional: allow 500 ms total for inspection so a stalled or
-                // trickling body cannot consume the cleanup budget or trigger a hedge.
-                const INSPECTION_TIMEOUT: Duration = Duration::from_millis(500);
-                let deadline = tokio::time::Instant::now() + INSPECTION_TIMEOUT;
-                let mut prefix = Vec::new();
-                while prefix.len() < LIMIT {
-                    let chunk = match tokio::time::timeout_at(deadline, response.chunk()).await {
-                        Ok(Ok(Some(chunk))) => chunk,
-                        // Preserve HTTP rejection semantics on timeout or an unreadable error body.
-                        _ => break,
-                    };
-                    let take = chunk.len().min(LIMIT - prefix.len());
-                    prefix.extend_from_slice(&chunk[..take]);
-                    if prefix.windows(b"API_KEY_INVALID".len()).any(|w| w == b"API_KEY_INVALID") {
-                        return Err(CleanupError::InvalidKey);
-                    }
-                }
-                return Err(CleanupError::Rejected);
-            }
+            400 => return Err(inspect_rejection(response, deadline).await),
             status => return Err(status_error(status)),
         }
         #[derive(Deserialize)]
@@ -340,7 +306,11 @@ impl CleanupClient {
         }
         // Never include JSON errors: they can quote transcript or server text.
         let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(network_error)? {
+        while let Some(chunk) = tokio::time::timeout_at(deadline, response.chunk())
+            .await
+            .map_err(|_| CleanupError::Timeout)?
+            .map_err(network_error)?
+        {
             if bytes.len().saturating_add(chunk.len()) > 512 * 1024 {
                 return Err(CleanupError::BadResponse);
             }
@@ -360,6 +330,33 @@ impl CleanupClient {
         }
         Ok(answer.into())
     }
+}
+
+async fn inspect_rejection(mut response: reqwest::Response, request_deadline: tokio::time::Instant) -> CleanupError {
+    const LIMIT: usize = 64 * 1024;
+    let deadline = request_deadline.min(tokio::time::Instant::now() + Duration::from_millis(500));
+    let mut prefix = Vec::new();
+    while prefix.len() < LIMIT {
+        let Ok(Ok(Some(chunk))) = tokio::time::timeout_at(deadline, response.chunk()).await else {
+            break;
+        };
+        let take = chunk.len().min(LIMIT - prefix.len());
+        prefix.extend_from_slice(&chunk[..take]);
+    }
+    if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&prefix) {
+        let error = &body["error"];
+        let invalid_key = |field: &serde_json::Value| field.as_str() == Some("API_KEY_INVALID");
+        let invalid_fields =
+            |value: &serde_json::Value| ["code", "reason"].iter().any(|field| invalid_key(&value[*field]));
+        if invalid_fields(&body)
+            || invalid_fields(error)
+            || invalid_key(&error["status"])
+            || error["details"].as_array().is_some_and(|details| details.iter().any(invalid_fields))
+        {
+            return CleanupError::InvalidKey;
+        }
+    }
+    CleanupError::Rejected
 }
 
 #[cfg(test)]

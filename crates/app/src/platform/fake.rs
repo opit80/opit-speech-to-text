@@ -342,6 +342,8 @@ pub struct FakePaster {
     pub typed: Mutex<Vec<String>>,
     pub after_keys: Mutex<Vec<PasteAfter>>,
     pub allow_auto: Mutex<Option<bool>>,
+    pub target_window: AtomicUsize,
+    pub focused_control: AtomicUsize,
     pub gate: Mutex<Option<Arc<PasteGate>>>,
 }
 
@@ -358,6 +360,8 @@ impl Default for FakePaster {
             typed: Mutex::default(),
             after_keys: Mutex::default(),
             allow_auto: Mutex::default(),
+            target_window: 1.into(),
+            focused_control: 1.into(),
             gate: Mutex::default(),
         }
     }
@@ -370,18 +374,26 @@ impl FakePaster {
 }
 
 impl Paster for FakePaster {
-    fn read_selection(&self) -> Result<Option<String>, SelectionError> {
+    fn read_selection(&self, target: PasteTarget) -> Result<Option<String>, SelectionError> {
         if let Some(error) = *self.selection_error.lock().unwrap() {
             return Err(error);
+        }
+        if self.current_target() != Some(target) {
+            return Err(SelectionError::Unavailable);
         }
         Ok(self.selection.lock().unwrap().clone())
     }
 
-    fn can_auto_paste(&self) -> bool {
-        self.allow_auto.lock().unwrap().unwrap_or(true)
+    fn current_target(&self) -> Option<PasteTarget> {
+        self.allow_auto.lock().unwrap().unwrap_or(true).then_some(PasteTarget {
+            window: self.target_window.load(Ordering::SeqCst),
+            process: 1,
+            thread: 1,
+            focus: Some((self.focused_control.load(Ordering::SeqCst), 1)),
+        })
     }
-    fn paste(&self, text: &str, request: PasteRequest) -> PasteOutcome {
-        self.policies.lock().unwrap().push(request.auto_paste);
+    fn paste(&self, text: &str, request: PasteRequest, dispatched: &dyn Fn()) -> PasteOutcome {
+        self.policies.lock().unwrap().push(request.target.is_some());
         self.requests.lock().unwrap().push(request);
         self.pasted.lock().unwrap().push((text.to_string(), request.restore));
         let gate = self.gate.lock().unwrap().clone();
@@ -389,7 +401,9 @@ impl Paster for FakePaster {
             let _ = gate.1.wait_timeout_while(gate.0.lock().unwrap(), Duration::from_secs(5), |open| !*open).unwrap();
         }
         let outcome = match self.outcome.lock().unwrap().clone() {
-            PasteOutcome::Pasted if !request.auto_paste => PasteOutcome::ClipboardOnly,
+            PasteOutcome::Pasted if request.target.is_none() || request.target != self.current_target() => {
+                PasteOutcome::ClipboardOnly
+            }
             outcome => outcome,
         };
         if outcome == PasteOutcome::Pasted && request.method == PasteMethod::Type {
@@ -399,6 +413,9 @@ impl Paster for FakePaster {
         }
         if outcome == PasteOutcome::Pasted && request.after != PasteAfter::None {
             self.after_keys.lock().unwrap().push(request.after);
+        }
+        if !matches!(outcome, PasteOutcome::Failed(_)) {
+            dispatched();
         }
         outcome
     }

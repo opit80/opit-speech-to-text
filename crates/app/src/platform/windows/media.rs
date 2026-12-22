@@ -130,8 +130,8 @@ impl PlaybackSession for Transport {
         }
     }
 
-    fn play(&self) {
-        let _ = self.0.TryPlayAsync().and_then(wait_operation);
+    fn play(&self) -> bool {
+        self.0.TryPlayAsync().and_then(wait_operation).unwrap_or(false)
     }
 }
 

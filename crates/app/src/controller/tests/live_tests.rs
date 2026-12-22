@@ -66,6 +66,10 @@ async fn live_failures_use_the_recorded_audio_and_existing_retry_and_fallback() 
         h.script("groq", vec![Ok("batch recovered")]);
         h.send(Msg::Toggle);
         h.expect(&[Recording]).await;
+        if scenario == "frame" {
+            // Exercise a live read failure before Stop can select the fake finish path.
+            eventually(|| h.providers.live.dropped.load(SeqCst) == 1).await;
+        }
         h.send(Msg::Toggle);
         h.wait_for(|s| s.state == Idle).await;
         assert_eq!(h.paster.texts(), ["batch recovered "], "{scenario}");

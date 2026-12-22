@@ -363,3 +363,56 @@ async fn subtitle_cleanup_http_preserves_markers_and_falls_back_on_shortening() 
         assert_eq!(request["max_tokens"], 2048);
     }
 }
+
+#[tokio::test]
+async fn rejected_subtitle_cleanup_preserves_rules_across_segment_boundaries() {
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/audio/transcriptions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "text":"open git hub now", "segments":[
+                {"start":0,"end":0.5,"text":"open git"},
+                {"start":0.5,"end":1,"text":"hub now"}
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "choices":[{"message":{"content":"[0:500] Open"},"finish_reason":"stop"}]
+        })))
+        .mount(&server)
+        .await;
+    let base_url = format!("{}/v1", server.uri());
+    let client = OpenAiCompatible::new(presets::custom("file", "file", &base_url, "test"), None).unwrap().for_file();
+    let cleanup = CleanupClient::new(
+        crate::cleanup::CleanupConfig { base_url, model: "test".into(), api_key_ref: None, ..Default::default() },
+        None,
+    )
+    .unwrap();
+    let pack = crate::rules::RulePack::from_yaml(
+        "schema: 1\nid: test\nname: test\nlanguage: en\nreplacements:\n  - { from: git hub, to: GitHub }\n",
+    )
+    .unwrap();
+    let rules = RuleSet::compile(&[pack]).0;
+    let ctx = PipelineContext {
+        primary: &client,
+        fallback: None,
+        rules: &rules,
+        prompt_context: "",
+        retry_delay: Duration::ZERO,
+        numbers_as_words: false,
+    };
+    let result = transcribe(
+        &vec![0.4; 16000],
+        &ctx,
+        Some(FileCleanup { client: &cleanup, ui_language: "en" }),
+        &AtomicBool::new(false),
+        16000,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(result.cleanup_failed);
+    assert_eq!(result.text, "open GitHub now");
+    assert_eq!(result.segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["open git", "hub now"]);
+}

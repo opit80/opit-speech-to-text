@@ -1,4 +1,5 @@
-use crate::local::{LocalError, Result, catalogue::Artifact};
+use crate::local::{LocalError, Result, catalogue::Artifact, download::sha256};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tokio::sync::watch;
@@ -121,7 +122,10 @@ pub fn extract(zip: &Path, destination: &Path, cancel: &watch::Receiver<bool>) -
                 }
             }
         }
-        find_server(destination)?.ok_or(LocalError::MissingServer)
+        let files = runtime_files(destination)?;
+        let server = destination.join(find_server(&files)?);
+        record_runtime(destination, &files, cancel)?;
+        Ok(server)
     })();
     if result.is_err() {
         let _ = std::fs::remove_dir_all(destination);
@@ -129,30 +133,100 @@ pub fn extract(zip: &Path, destination: &Path, cancel: &watch::Receiver<bool>) -
     result
 }
 
-pub fn find_server(root: &Path) -> Result<Option<PathBuf>> {
-    if !root.is_dir() {
-        return Ok(None);
+pub const MANIFEST: &str = "runtime-sha256.json";
+
+fn record_runtime(root: &Path, files: &[PathBuf], cancel: &watch::Receiver<bool>) -> Result<()> {
+    let hashes = runtime_hashes(root, files, || *cancel.borrow())?;
+    let manifest = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(root.join(MANIFEST))
+        .map_err(|_| LocalError::Io)?;
+    serde_json::to_writer(&manifest, &hashes).map_err(|_| LocalError::Io)?;
+    manifest.sync_all().map_err(|_| LocalError::Io)
+}
+
+pub fn verify_runtime(root: &Path, cancelled: impl Fn() -> bool) -> Result<PathBuf> {
+    let invalid = |_| LocalError::RuntimeIntegrity;
+    let files = runtime_files(root).map_err(|_| LocalError::RuntimeIntegrity)?;
+    let manifest = std::fs::File::open(root.join(MANIFEST)).map_err(invalid)?;
+    let expected: BTreeMap<PathBuf, String> =
+        serde_json::from_reader(manifest.take(2 * 1024 * 1024)).map_err(|_| LocalError::RuntimeIntegrity)?;
+    let server = find_server(&files).map_err(|_| LocalError::RuntimeIntegrity)?;
+    if expected.len() != files.len() || !files.iter().all(|path| expected.contains_key(path)) {
+        return Err(LocalError::RuntimeIntegrity);
+    }
+    let hashes = runtime_hashes(root, &files, cancelled).map_err(|err| match err {
+        LocalError::Cancelled => err,
+        _ => LocalError::RuntimeIntegrity,
+    })?;
+    if hashes != expected {
+        return Err(LocalError::RuntimeIntegrity);
+    }
+    Ok(root.join(server))
+}
+
+fn runtime_hashes(root: &Path, files: &[PathBuf], cancelled: impl Fn() -> bool) -> Result<BTreeMap<PathBuf, String>> {
+    files
+        .iter()
+        .map(|path| {
+            let mut file = std::fs::File::open(root.join(path)).map_err(|_| LocalError::Io)?;
+            Ok((path.clone(), sha256(&mut file, &cancelled)?))
+        })
+        .collect()
+}
+
+fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
+pub fn plain_directory(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|metadata| metadata.is_dir() && !is_link(&metadata))
+}
+
+fn runtime_files(root: &Path) -> Result<Vec<PathBuf>> {
+    if !plain_directory(root) {
+        return Err(LocalError::Archive);
     }
     let mut pending = vec![root.to_owned()];
-    let mut found = None;
+    let mut files = Vec::new();
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(dir).map_err(|_| LocalError::Io)? {
             let entry = entry.map_err(|_| LocalError::Io)?;
-            let kind = entry.file_type().map_err(|_| LocalError::Io)?;
-            if kind.is_symlink() {
+            let path = entry.path();
+            let metadata = path.symlink_metadata().map_err(|_| LocalError::Io)?;
+            if is_link(&metadata) {
                 return Err(LocalError::Archive);
             }
-            if kind.is_dir() {
-                pending.push(entry.path());
-            } else if entry.file_name().to_string_lossy().eq_ignore_ascii_case("whisper-server.exe") {
-                if found.is_some() {
-                    return Err(LocalError::Archive);
-                }
-                found = Some(entry.path());
+            if metadata.is_dir() {
+                pending.push(path);
+            } else if metadata.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("dll"))
+            {
+                files.push(path.strip_prefix(root).map_err(|_| LocalError::Archive)?.to_owned());
             }
         }
     }
-    Ok(found)
+    Ok(files)
+}
+
+fn find_server(files: &[PathBuf]) -> Result<&Path> {
+    let mut servers =
+        files.iter().filter(|p| p.file_name().is_some_and(|name| name.eq_ignore_ascii_case("whisper-server.exe")));
+    let server = servers.next().ok_or(LocalError::MissingServer)?;
+    if servers.next().is_some() {
+        return Err(LocalError::Archive);
+    }
+    Ok(server)
 }
 
 #[cfg(test)]
@@ -202,6 +276,20 @@ mod tests {
         zip.finish().unwrap();
         let (_tx, rx) = watch::channel(false);
         let exe = extract(&path, &dir.path().join("out"), &rx).unwrap();
-        assert!(exe.with_file_name("runtime.dll").exists());
+        let root = dir.path().join("out");
+        assert_eq!(verify_runtime(&root, || false).unwrap(), exe);
+        let dll = exe.with_file_name("runtime.dll");
+        std::fs::write(&dll, b"altered").unwrap();
+        assert!(matches!(verify_runtime(&root, || false), Err(LocalError::RuntimeIntegrity)));
+        std::fs::write(&dll, b"test").unwrap();
+        let extra = exe.with_file_name("extra.DLL");
+        std::fs::write(&extra, b"test").unwrap();
+        assert!(matches!(verify_runtime(&root, || false), Err(LocalError::RuntimeIntegrity)));
+        std::fs::remove_file(extra).unwrap();
+        std::fs::write(&exe, b"altered").unwrap();
+        assert!(matches!(verify_runtime(&root, || false), Err(LocalError::RuntimeIntegrity)));
+        std::fs::write(&exe, b"test").unwrap();
+        std::fs::remove_file(root.join(MANIFEST)).unwrap();
+        assert!(matches!(verify_runtime(&root, || false), Err(LocalError::RuntimeIntegrity)));
     }
 }

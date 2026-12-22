@@ -41,6 +41,8 @@ impl Drop for CleanupLog {
         info!(
             session = self.session, outcome = self.outcome, error_kind,
             attempts = self.stats.attempts(), elapsed_ms = self.started.elapsed().as_millis() as u64,
+            response_headers_ms = ?self.stats.response_headers_ms(), max_tokens = self.stats.max_tokens(),
+            guard_rejection = self.stats.guard_rejection(),
             model = %self.model, "cleanup finished"
         );
     }
@@ -91,7 +93,7 @@ impl<P: Providers> Controller<P> {
             cleanup_style: effective_style(&settings),
             settings,
             started: Instant::now(),
-            auto_paste: self.env.paster.can_auto_paste(),
+            target: self.env.paster.current_target(),
             history_id: None,
             reply: None,
         };
@@ -106,7 +108,7 @@ impl<P: Providers> Controller<P> {
         input: Input,
     ) {
         let settings = job.settings.clone();
-        let mut voice = job.voice.clone();
+        let voice = job.voice.clone();
         let is_voice = voice.is_some();
         let is_ask = job.ask;
         if is_ask || is_voice {
@@ -121,13 +123,12 @@ impl<P: Providers> Controller<P> {
         let style = job.cleanup_style.clone();
         let providers = self.env.providers.clone();
         let worker_tx = tx.clone();
-        let history = self.env.history.clone();
-        let history_id = job.history_id;
-        let started = job.started;
         let (cancel, cancel_rx) = watch::channel(false);
+        let (skip_cleanup, skip_rx) = watch::channel(false);
         let worker = tokio::spawn(async move {
             let tx = worker_tx;
             let mut cleanup_input = None;
+            let mut voice_input = None;
             let (audio, mut result) = match input {
                 Input::Text(text) => (
                     None,
@@ -163,6 +164,7 @@ impl<P: Providers> Controller<P> {
                                         audio: None,
                                         result: Err(err),
                                         cleanup_input: None,
+                                        voice_input: None,
                                     });
                                     return;
                                 }
@@ -195,7 +197,12 @@ impl<P: Providers> Controller<P> {
                     let mut result = if let Some(result) = streamed {
                         result
                     } else {
+                        let mut published_retry_audio = false;
                         pipeline::transcribe_with_wait(&audio, &ctx, |progress, delay| {
+                            if !is_ask && !is_voice && !published_retry_audio && !delay.is_zero() {
+                                published_retry_audio = true;
+                                let _ = tx.send(Msg::RetryAudio { session, audio: audio.clone() });
+                            }
                             wait_for_retry(tx.clone(), session, cancel_rx.clone(), progress, delay)
                         })
                         .await
@@ -241,7 +248,7 @@ impl<P: Providers> Controller<P> {
                             }
                             let provider = providers.clone();
                             let client_config = config.clone();
-                            let mut skip = cancel_rx.clone();
+                            let mut skip = skip_rx.clone();
                             let skipped = tokio::select! {
                                 biased;
                                 _ = skip.wait_for(|cancelled| *cancelled), if !is_ask => true,
@@ -268,15 +275,12 @@ impl<P: Providers> Controller<P> {
                     (Some(audio), result)
                 }
             };
-            if let Some(voice) = &mut voice
+            if let Some(voice) = &voice
                 && let Ok(transcript) = &mut result
                 && transcript.status == TranscriptStatus::Ok
                 && !transcript.text.is_empty()
             {
-                match voice.mode {
-                    VoiceMode::Edit => voice.instruction = Some(transcript.text.clone()),
-                    VoiceMode::Translate => voice.source_text = Some(transcript.text.clone()),
-                }
+                voice_input = Some(transcript.text.clone());
                 let _ = tx.send(Msg::Cleaning { session });
                 let language = cleanup::prompt_language(
                     transcript.detected_language.as_deref(),
@@ -368,40 +372,27 @@ impl<P: Providers> Controller<P> {
                     }
                 }
             }
-            if !is_ask && task_settings.config.history.enabled && (is_voice || result.is_err()) {
-                let audio = audio.clone().expect("speech retry has prepared audio");
-                let saved = save_transcription(
-                    history,
-                    task_settings,
-                    history_id,
-                    audio.clone(),
-                    result.clone(),
-                    started.elapsed(),
-                    HistoryContext { style_id: style.id.clone(), voice: voice.clone() },
-                )
-                .await;
-                match saved {
-                    Ok(id) => {
-                        let _ = tx.send(Msg::HistoryStored(id));
-                    }
-                    Err(_) => {
-                        warn!("history write failed");
-                        if history_id.is_some() {
-                            result = Err(PipelineError::Encode(EncodeError("history retry could not be saved".into())));
-                        }
-                    }
-                }
-            }
-            let _ = tx.send(Msg::Transcribed { session, audio, result, cleanup_input });
+            let _ = tx.send(Msg::Transcribed { session, audio, result, cleanup_input, voice_input });
         });
         let task = worker.abort_handle();
         tokio::spawn(async move {
             if worker.await.is_err() {
                 let result = Err(PipelineError::Encode(EncodeError("transcription worker stopped".into())));
-                let _ = tx.send(Msg::Transcribed { session, audio: None, result, cleanup_input: None });
+                let _ =
+                    tx.send(Msg::Transcribed { session, audio: None, result, cleanup_input: None, voice_input: None });
             }
         });
-        self.phase = Phase::Transcribing { session, job, task, cancel, progress: None, cleaning: false, asking: false };
+        self.phase = Phase::Transcribing {
+            session,
+            job,
+            task,
+            cancel,
+            skip_cleanup,
+            retry_audio: None,
+            progress: None,
+            cleaning: false,
+            asking: false,
+        };
         self.set_state(DictationState::Transcribing);
     }
 
@@ -411,7 +402,7 @@ impl<P: Providers> Controller<P> {
         audio: Arc<PreparedAudio>,
         reply: oneshot::Sender<Result<(), ErrorKind>>,
     ) {
-        let duplicate = matches!(&self.phase, Phase::Transcribing { job, .. } | Phase::Pasting { job, .. } if job.history_id == Some(id))
+        let duplicate = matches!(&self.phase, Phase::Transcribing { job, .. } | Phase::Persisting { job, .. } | Phase::Pasting { job, .. } if job.history_id == Some(id))
             || self.waiting.iter().any(|p| p.job.history_id == Some(id));
         let settings = self.style_settings();
         // A live recording already owns one future queue slot.
@@ -439,7 +430,7 @@ impl<P: Providers> Controller<P> {
                 cleanup_style: effective_style(&settings),
                 settings,
                 started: Instant::now(),
-                auto_paste: false,
+                target: None,
                 history_id: Some(id),
                 reply: Some(reply),
             },
@@ -472,58 +463,89 @@ impl<P: Providers> Controller<P> {
         audio: Option<Arc<PreparedAudio>>,
         mut result: Result<Transcript, PipelineError>,
         cleanup_input: Option<String>,
+        voice_input: Option<String>,
     ) {
-        let Phase::Transcribing { session: current, job, cancel, cleaning, task, .. } = &mut self.phase else {
+        if !matches!(self.phase, Phase::Transcribing { session: current, .. } if current == session) {
             return;
+        }
+        let Phase::Transcribing { mut job, cancel, skip_cleanup, cleaning, .. } =
+            mem::replace(&mut self.phase, Phase::Idle)
+        else {
+            unreachable!("checked above")
         };
-        if *current != session {
-            return;
+        if *cancel.borrow() {
+            if let Some(reply) = job.text_reply.take() {
+                reply.finish(Err(ErrorKind::Cancelled));
+            }
+            return self.finish_info(job.settings.lang.cancelled());
         }
         // Escape may have been queued after the worker finished cleanup. Accept
         // its decision here, before either history persistence or paste starts.
-        if !job.ask
-            && job.voice.is_none()
-            && *cancel.borrow()
+        if *skip_cleanup.borrow()
             && let (Ok(transcript), Some(input)) = (&mut result, cleanup_input)
         {
             transcript.text = input;
             transcript.cleanup_status = Some(cleanup::CleanupStatus::Skipped);
             transcript.cleanup_error = None;
         }
-        if job.history_id.is_some() && job.settings.config.history.enabled && result.is_ok() {
+        if let Some(voice) = &mut job.voice {
+            match voice.mode {
+                VoiceMode::Edit => voice.instruction = voice_input,
+                VoiceMode::Translate => voice.source_text = voice_input,
+            }
+        }
+        self.persist_or_finish(session, job, audio, result, cleaning);
+    }
+
+    pub(super) fn persist_or_finish(
+        &mut self,
+        session: u64,
+        job: Job,
+        audio: Option<Arc<PreparedAudio>>,
+        mut result: Result<Transcript, PipelineError>,
+        cleaning: bool,
+    ) {
+        let retry = job.history_id.is_some();
+        let needs_save = match (&result, retry) {
+            (Err(PipelineError::RetryCancelled), true) => false,
+            (Err(_), _) => true,
+            (Ok(transcript), true) => usable_transcript(transcript),
+            (Ok(_), false) => job.voice.is_some(),
+        };
+        if !job.ask
+            && job.settings.config.history.enabled
+            && needs_save
+            && let Some(audio) = audio
+        {
             let history = self.env.history.clone();
             let settings = job.settings.clone();
             let history_id = job.history_id;
             let elapsed = job.started.elapsed();
             let context = HistoryContext { style_id: job.cleanup_style.id.clone(), voice: job.voice.clone() };
             let tx = self.tx.clone();
-            *cleaning = false;
-            // Successful history retries are saved only after cleanup acceptance.
-            // The controller remains responsive while persistence runs off-thread.
-            *task = tokio::spawn(async move {
-                let saved = save_transcription(
-                    history,
-                    settings,
-                    history_id,
-                    audio.clone().expect("history retry has audio"),
-                    result.clone(),
-                    elapsed,
-                    context,
-                )
-                .await;
-                if let Ok(id) = saved {
-                    let _ = tx.send(Msg::HistoryStored(id));
-                } else {
+            // Accept the result before starting the blocking write. Once accepted, a successful
+            // History retry must proceed to clipboard delivery even if Escape arrives.
+            self.phase = Phase::Persisting { session, job, cleaning: cleaning && !retry };
+            tokio::spawn(async move {
+                let saved =
+                    save_transcription(history, settings, history_id, audio.clone(), result.clone(), elapsed, context)
+                        .await;
+                if saved.is_err() {
                     warn!("history write failed");
-                    result = Err(PipelineError::Encode(EncodeError("history retry could not be saved".into())));
+                    if retry {
+                        result = Err(PipelineError::Encode(EncodeError("history retry could not be saved".into())));
+                    }
                 }
-                let _ = tx.send(Msg::RetrySaved { session, audio, result });
-            })
-            .abort_handle();
-            return;
+                let _ = tx.send(Msg::TranscriptionSaved { session, audio, result, stored_id: saved.ok() });
+            });
+        } else {
+            self.finish_transcription(session, job, audio, result);
         }
-        self.finish_transcription(session, audio, result);
     }
+}
+
+pub(super) fn usable_transcript(transcript: &Transcript) -> bool {
+    transcript.status == TranscriptStatus::Ok && !transcript.text.trim().is_empty()
 }
 
 /// Publishes only safe metadata. The cancellation signal also wakes a sleeping wait.

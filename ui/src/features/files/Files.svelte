@@ -29,6 +29,8 @@
   let preview = $state("");
   let rendering = $state(false);
   let discardOpen = $state(false);
+  type Replacement = "pick" | "start" | "discard";
+  let pendingReplacement: { action: Replacement; revision: number } | null = null;
   let disposed = false;
   let renderRequest = 0;
   const running = $derived(fileRunning(job.phase));
@@ -87,16 +89,12 @@
   });
 
   async function act(work: () => Promise<void>) {
+    if (busy || disposed) return;
     busy = true; error = null; notice = null;
     try { await work(); } catch (e) { if (!disposed) error = errorText(e); }
     finally { if (!disposed) busy = false; }
   }
 
-  function pick() { return act(async () => { const next = await api.filePick(); if (!disposed) accept(next); }); }
-  function start() { return act(async () => {
-    const next = await api.fileStart({ language: language.trim() || null, cleanup, speakers: speakers && canSpeakers });
-    if (!disposed) accept(next);
-  }); }
   function cancel() { return act(async () => { await api.fileCancel(); await load(); }); }
   // Saving or copying keeps the revision and the result; only `unsaved` changes, set in place so
   // the preview is not rendered again.
@@ -116,13 +114,33 @@
     notice = t("files.copied");
     if (!(await api.fileHandled(revision)).unsaved) markHandled(revision);
   }); }
-  function discard() { return act(async () => {
+  function replace(action: Replacement, confirmedRevision: number | null = null) {
+    return act(async () => {
+      let next: FileState;
+      switch (action) {
+        case "pick": next = await api.filePick(confirmedRevision); break;
+        case "start":
+          next = await api.fileStart({ language: language.trim() || null, cleanup, speakers: speakers && canSpeakers }, confirmedRevision);
+          break;
+        case "discard": next = await api.fileDiscard(confirmedRevision ?? job.revision); break;
+      }
+      if (!disposed) accept(next);
+    });
+  }
+
+  function askReplacement(action: Replacement) {
+    if (job.unsaved) {
+      pendingReplacement = { action, revision: job.revision };
+      discardOpen = true;
+    } else void replace(action);
+  }
+
+  function confirmReplacement() {
+    const pending = pendingReplacement;
+    pendingReplacement = null;
     discardOpen = false;
-    const next = await api.fileDiscard(job.revision);
-    if (!disposed) accept(next);
-  }); }
-  // A result that was not saved or copied cannot be restored, so discarding it asks first.
-  function askDiscard() { if (job.unsaved) discardOpen = true; else void discard(); }
+    if (pending) void replace(pending.action, pending.revision);
+  }
 </script>
 
 <div class="files">
@@ -133,7 +151,7 @@
   {#if loading}<p class="muted" role="status">{t("common.loading")}</p>
   {:else}
     <div class="source">
-      <Button disabled={running} {busy} onclick={pick}><Icon name="files" />{t("files.pick")}</Button>
+      <Button disabled={running} {busy} onclick={() => askReplacement("pick")}><Icon name="files" />{t("files.pick")}</Button>
       <span class="filename">{job.name ?? t("files.empty")}</span>
     </div>
     <p class="muted">{t("files.profile", { name: activeProfile?.name ?? t("files.profile_default") })}</p>
@@ -152,7 +170,7 @@
         <Button disabled={job.phase === "cancelling"} {busy} onclick={cancel}>{t("common.cancel")}</Button>
       </section>
     {:else}
-      <div><Button variant="primary" disabled={!job.name || !activeProfile} {busy} onclick={start}>{t("files.start")}</Button></div>
+      <div><Button variant="primary" disabled={!job.name || !activeProfile} {busy} onclick={() => askReplacement("start")}>{t("files.start")}</Button></div>
       {#if job.phase === "cancelled"}<p role="status">{t("files.cancelled")}</p>{/if}
     {/if}
     {#if job.result}
@@ -169,7 +187,7 @@
         <div class="actions">
           <Button disabled={rendering} {busy} onclick={save}>{t("files.save")}</Button>
           <Button disabled={rendering} {busy} onclick={copy}><Icon name="copy" />{t("common.copy")}</Button>
-          <Button {busy} onclick={askDiscard}>{t("files.discard")}</Button>
+          <Button {busy} onclick={() => askReplacement("discard")}>{t("files.discard")}</Button>
         </div>
       </section>
     {/if}
@@ -180,7 +198,7 @@
   <p>{t("files.discard_body")}</p>
   {#snippet actions()}
     <Button onclick={() => discardOpen = false}>{t("common.cancel")}</Button>
-    <Button variant="danger" {busy} onclick={discard}>{t("files.discard")}</Button>
+    <Button variant="danger" {busy} onclick={confirmReplacement}>{t("files.discard")}</Button>
   {/snippet}
 </Dialog>
 

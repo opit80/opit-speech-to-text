@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use opit_core::config::ConfigError;
+use opit_core::config::{AppConfig, ConfigError};
 use opit_core::history::{Dictation, HistoryError};
 use opit_core::learning::TermChange;
 use opit_core::provider::ProviderError;
 use opit_core::rules::pack::CorrectionOutcome;
 use opit_core::rules::{PackError, RuleHit, RuleWarning};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::controller::ErrorKind;
 use crate::platform::{Autostart, ForegroundApp, Hotkey, MediaControl, Microphone, Overlay, SecretError, SecretStore};
@@ -16,7 +16,7 @@ use crate::platform::{Autostart, ForegroundApp, Hotkey, MediaControl, Microphone
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[error("{message}")]
 pub struct CommandError {
-    /// Stable machine-readable code: config, rules, history, secrets, provider, invalid_input, unavailable.
+    /// Stable machine-readable code.
     pub code: &'static str,
     pub message: String,
     /// Set for provider errors so the UI can localize them.
@@ -63,6 +63,43 @@ impl From<opit_core::cleanup::CleanupError> for CommandError {
     fn from(error: opit_core::cleanup::CleanupError) -> Self {
         Self { code: "cleanup", message: error.to_string(), kind: Some(error.into()) }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KeyOwner {
+    Profile { id: String },
+    Ask,
+    Cleanup,
+}
+
+impl KeyOwner {
+    pub(super) fn key_ref<'a>(&self, config: &'a AppConfig) -> Option<&'a str> {
+        match self {
+            Self::Profile { id } => config.profile(id)?.api_key_ref.as_deref(),
+            Self::Ask => config.ask.api_key_ref.as_deref(),
+            Self::Cleanup => config.cleanup.api_key_ref.as_deref(),
+        }
+    }
+}
+
+pub(super) fn credential_refs(config: &AppConfig) -> impl Iterator<Item = (KeyOwner, &str)> {
+    // Voice translation and editing use the cleanup connection and its credential.
+    config
+        .profiles
+        .iter()
+        .filter_map(|p| p.api_key_ref.as_deref().map(|key_ref| (KeyOwner::Profile { id: p.id.clone() }, key_ref)))
+        .chain(config.ask.api_key_ref.as_deref().map(|key_ref| (KeyOwner::Ask, key_ref)))
+        .chain(config.cleanup.api_key_ref.as_deref().map(|key_ref| (KeyOwner::Cleanup, key_ref)))
+}
+
+pub(super) fn credential_ref_taken(config: &AppConfig, key_ref: &str, owner: Option<&KeyOwner>) -> bool {
+    let key_ref = key_ref.to_uppercase();
+    credential_refs(config).any(|(other, other_ref)| owner != Some(&other) && other_ref.to_uppercase() == key_ref)
+}
+
+pub(super) fn credential_in_use() -> CommandError {
+    CommandError::new("credential_in_use", "the credential is used by another feature")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

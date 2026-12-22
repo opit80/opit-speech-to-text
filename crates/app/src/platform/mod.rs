@@ -178,8 +178,7 @@ pub enum SelectionError {
 pub enum PasteOutcome {
     /// All insertion input was delivered to the target.
     Pasted,
-    /// The text is on the clipboard but no insertion input was sent: elevated target (UIPI), or the
-    /// foreground is a shell window or one of our own windows.
+    /// The full text is on the clipboard. Automatic delivery was unavailable or interrupted.
     ClipboardOnly,
     /// The clipboard could not be written, or typing was only partially delivered.
     Failed(String),
@@ -188,31 +187,38 @@ pub enum PasteOutcome {
 /// Old clipboard is restored this long after the paste keystroke.
 pub const CLIPBOARD_RESTORE_DELAY: Duration = Duration::from_millis(400);
 
+/// Platform-owned window and keyboard focus identity. No native handles are held open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasteTarget {
+    window: usize,
+    process: u32,
+    thread: u32,
+    focus: Option<(usize, u32)>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PasteRequest {
     pub method: PasteMethod,
     pub after: PasteAfter,
     pub restore: bool,
-    pub auto_paste: bool,
+    pub target: Option<PasteTarget>,
 }
 
 pub trait Paster: Send + Sync {
-    /// Capture and restore the clipboard before recording. No content-bearing errors.
+    /// Capture the selection from the given target and restore the clipboard before recording.
     /// Blocking; serialized with paste operations by the platform implementation.
-    fn read_selection(&self) -> Result<Option<String>, SelectionError> {
-        Ok(None)
-    }
+    fn read_selection(&self, target: PasteTarget) -> Result<Option<String>, SelectionError>;
 
-    /// Snapshot at recording stop; later focus changes must not enable auto-paste.
-    fn can_auto_paste(&self) -> bool {
-        true
-    }
+    /// Snapshot the foreground target when the user requests selection capture or delivery.
+    fn current_target(&self) -> Option<PasteTarget>;
+
     /// Inserts text using the requested method. Successful typing never touches the clipboard.
     /// Unsafe targets and disabled auto-paste copy to the clipboard instead, without restoring it.
     /// Sends `after` only after insertion succeeds. Clipboard methods wait for any requested
     /// restore before returning, preserving queue ordering.
+    /// Calls `dispatched` after successful input or clipboard handoff, before any restore wait.
     /// Blocking; call from a blocking thread.
-    fn paste(&self, text: &str, request: PasteRequest) -> PasteOutcome;
+    fn paste(&self, text: &str, request: PasteRequest, dispatched: &dyn Fn()) -> PasteOutcome;
 }
 
 // ---------- Overlay ----------

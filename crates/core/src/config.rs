@@ -36,6 +36,8 @@ impl Default for LocalConfig {
 #[serde(default)]
 pub struct AppConfig {
     pub schema_version: u32,
+    /// Advanced for every successful app settings save.
+    pub revision: u64,
     /// `en`, `tr`, or `None` to follow the system language.
     pub ui_language: Option<String>,
     pub active_profile_id: String,
@@ -60,6 +62,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             schema_version: CONFIG_SCHEMA_VERSION,
+            revision: 0,
             ui_language: None,
             active_profile_id: presets::GROQ_ID.into(),
             profiles: vec![presets::groq(), presets::openai()],

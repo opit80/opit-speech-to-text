@@ -22,7 +22,7 @@ use crate::app_core::Platform;
 use crate::platform::factory::PlatformServices;
 use crate::platform::{
     Autostart, CLIPBOARD_RESTORE_DELAY, DebugAutostart, ForegroundApp, ForegroundInfo, NoAutostart, OverlaySink,
-    PasteOutcome, PasteRequest, Paster, SecretError, SecretStore, SelectionError, Sound, Sounds,
+    PasteOutcome, PasteRequest, PasteTarget, Paster, SecretError, SecretStore, SelectionError, Sound, Sounds,
 };
 
 pub(crate) fn create(config: &AppConfig, overlay_sink: OverlaySink) -> PlatformServices {
@@ -226,20 +226,22 @@ impl LinuxPaster {
 impl Paster for LinuxPaster {
     /// No safe selection capture exists yet, so Edit reports that rather than treating the
     /// selection as empty and generating new text over it.
-    fn read_selection(&self) -> Result<Option<String>, SelectionError> {
+    fn read_selection(&self, _target: PasteTarget) -> Result<Option<String>, SelectionError> {
         Err(SelectionError::Unavailable)
     }
 
-    fn can_auto_paste(&self) -> bool {
-        true
+    /// Desktops do not expose a portable focus identity, so every target compares equal and
+    /// input goes to whatever has the focus when it is sent.
+    fn current_target(&self) -> Option<PasteTarget> {
+        Some(PasteTarget { window: 0, process: 0, thread: 0, focus: None })
     }
 
-    fn paste(&self, text: &str, request: PasteRequest) -> PasteOutcome {
-        let old = if request.restore && request.auto_paste { Self::read_clipboard() } else { None };
+    fn paste(&self, text: &str, request: PasteRequest, dispatched: &dyn Fn()) -> PasteOutcome {
+        let old = if request.restore && request.target.is_some() { Self::read_clipboard() } else { None };
         if let Err(error) = Self::copy(text) {
             return PasteOutcome::Failed(error);
         }
-        if request.auto_paste
+        if request.target.is_some()
             && let Some(keys) = Self::paste_keys(request.method)
             && Self::send_keys(&keys)
         {
@@ -252,6 +254,7 @@ impl Paster for LinuxPaster {
                     let _ = Self::send_keys(&["29:1", "28:1", "28:0", "29:0"]);
                 }
             }
+            dispatched();
             if request.restore {
                 Self::restore_if_unchanged(old, text);
             }
@@ -263,6 +266,7 @@ impl Paster for LinuxPaster {
         let mut notification = Command::new("notify-send");
         notification.args(["Opit Speech to Text", lang.clipboard_only()]);
         run_detached(notification);
+        dispatched();
         PasteOutcome::ClipboardOnly
     }
 }
@@ -289,7 +293,8 @@ mod tests {
 
     #[test]
     fn voice_edit_fails_closed_without_selection_capture() {
-        assert_eq!(LinuxPaster.read_selection(), Err(SelectionError::Unavailable));
+        let target = LinuxPaster.current_target().unwrap();
+        assert_eq!(LinuxPaster.read_selection(target), Err(SelectionError::Unavailable));
     }
 
     #[test]

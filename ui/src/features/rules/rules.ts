@@ -1,4 +1,16 @@
-import { PROMPT_TOKEN_BUDGET } from "../../lib/bridge/types";
+import { PROMPT_TOKEN_BUDGET, type RulePack } from "../../lib/bridge/types";
+
+export function ruleCorrections(rows: readonly { canonical: string; variants: readonly { text: string }[] }[]): RulePack["corrections"] {
+  const corrections = new Map<string, string[]>();
+  for (const row of rows) {
+    const canonical = row.canonical.trim();
+    const variants = row.variants.map(({ text }) => text.trim()).filter(Boolean);
+    if (canonical && variants.length) {
+      corrections.set(canonical, [...(corrections.get(canonical) ?? []), ...variants]);
+    }
+  }
+  return corrections.size ? Object.fromEntries(corrections) : undefined;
+}
 
 /** True when a `#` comment appears after the leading comment block (lost on a table edit). */
 export function hasInlineComments(yaml: string): boolean {

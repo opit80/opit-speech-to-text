@@ -275,6 +275,16 @@
 
   function keydown(event: KeyboardEvent) {
     if (!capturing) return;
+    if (event.key === "Tab") {
+      stopCapture();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      stopCapture();
+      return;
+    }
     if (keyNameFromCode(event.code) === null) return;
     event.preventDefault();
     if (event.repeat) return;

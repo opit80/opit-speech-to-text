@@ -154,9 +154,7 @@ impl AppCore {
         sink: MicTestSink,
         limit: Duration,
     ) -> Result<String, CommandError> {
-        if self.status().state != DictationState::Idle {
-            return Err(CommandError::new("unavailable", "a dictation is running"));
-        }
+        check_mic_test_available(self.status().state)?;
         let mut slot = self.mic_test.lock().unwrap_or_else(PoisonError::into_inner);
         // Reserve the generation before dropping the old capture, which can block.
         let generation = self.mic_test_generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -167,12 +165,18 @@ impl AppCore {
             CaptureEvent::Level(value) => sink(MicTestEvent::Level { value }),
             CaptureEvent::Failed(message) => sink(MicTestEvent::Failed { message }),
         });
-        let started = self.platform.mic.start(device, capture_sink).map_err(|e| CommandError {
+        let started = self.platform.mic.start(device, capture_sink);
+        let mut slot = self.mic_test.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = check_mic_test_available(self.status().state) {
+            drop(slot);
+            drop(started);
+            return Err(error);
+        }
+        let started = started.map_err(|e| CommandError {
             code: "unavailable",
             message: e.to_string(),
             kind: Some(ErrorKind::Microphone),
         })?;
-        let mut slot = self.mic_test.lock().unwrap_or_else(PoisonError::into_inner);
         if self.mic_test_generation.load(Ordering::SeqCst) != generation {
             drop(slot);
             drop(started.capture);
@@ -265,6 +269,13 @@ impl AppCore {
     pub fn microphones(&self) -> Vec<String> {
         self.platform.mic.devices()
     }
+}
+
+pub(super) fn check_mic_test_available(state: DictationState) -> Result<(), CommandError> {
+    if state != DictationState::Idle {
+        return Err(CommandError::new("mic_busy", "a dictation is running"));
+    }
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -197,10 +197,10 @@ pub async fn transcribe<T: Transcriber + Sync>(
                         for (segment, line) in segments.iter_mut().zip(lines) {
                             segment.text = after_cleanup(&line);
                         }
+                        text = segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
                     }
                     Err(_) => result.cleanup_failed = true,
                 }
-                text = segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
             } else if !text.is_empty() {
                 // File jobs always use the original subtitle-safe prompt, even without timings.
                 let system = subtitle_prompt(language, ctx.rules, ctx.prompt_context);

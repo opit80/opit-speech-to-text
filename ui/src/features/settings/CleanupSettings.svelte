@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
   import { app, errorText, saveConfig, t } from "../../lib/state/app.svelte";
-  import { cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
+  import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
   import { toast } from "../../lib/state/toast.svelte";
   import type { CleanupConfig, CleanupPreset, CleanupTestResult } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
@@ -28,6 +28,7 @@
   let disposed = false;
   let keyRequest = 0;
   const valid = $derived(!!draft && cleanupValid(draft));
+  const insecureEndpoint = $derived(chatEndpointIssue(draft.base_url) === "insecure");
   const selected = $derived(draft ? cleanupPreset(draft, presets) : "baseten");
   const options = $derived(presets.map((p) => ({ value: p.id, label: p.id === "baseten" ? t("cleanup.baseten") : p.id === "local" ? t("cleanup.local") : p.id === "custom" ? t("cleanup.custom") : p.name })));
   const showConnection = $derived(cleanupShowsConnection(draft, presets));
@@ -67,7 +68,7 @@
 
   async function storeKey(config: CleanupConfig) {
     if (config.api_key_ref && keyInput.trim()) {
-      await api.setApiKey(config.api_key_ref, keyInput);
+      await api.setApiKey(config.api_key_ref, keyInput, { kind: "cleanup" });
       keyInput = "";
       storedKey = true;
       onkeysaved?.();
@@ -158,10 +159,11 @@
         </Field>
       {/if}
     </fieldset>
-    {#if !valid}<Banner tone="warning">{t("cleanup.invalid")}</Banner>{/if}
+    {#if !valid}<Banner tone="warning">{t(insecureEndpoint ? "error.kind.insecure_endpoint" : "cleanup.invalid")}</Banner>{/if}
     {#if error}<Banner tone="error">{error}</Banner>{/if}
     {#if result && resultFor === signature && !keyInput}
       <div class="stack result" role="status">
+        <p>{t("cleanup.tested_style", { style: result.style })}</p>
         <p><strong>{t("cleanup.before")}</strong></p><p class="selectable">{result.before}</p>
         <p><strong>{t("cleanup.after")}</strong></p><p class="selectable">{result.after}</p>
       </div>

@@ -86,12 +86,24 @@ struct Inner {
     dialog_open: bool,
     /// The work guard of a completed job whose result is unsaved.
     retained: Option<WorkGuard>,
+    /// Keep the previous result while a replacement is running.
+    previous: Option<(FileResult, FileOptions)>,
 }
 
 impl Inner {
     fn release(&mut self) -> Option<WorkGuard> {
         self.state.unsaved = false;
         self.retained.take()
+    }
+
+    fn check_replacement(&self, confirmed_revision: Option<u64>) -> Result<()> {
+        if self.state.phase.running() || self.dialog_open {
+            return Err(CommandError::new("file_busy", ""));
+        }
+        if self.state.unsaved && confirmed_revision != Some(self.state.revision) {
+            return Err(CommandError::new("file_unsaved", ""));
+        }
+        Ok(())
     }
 }
 
@@ -112,18 +124,14 @@ impl FileJobs {
         }
     }
 
-    fn begin(&self, options: FileOptions) -> Result<(PathBuf, Arc<AtomicBool>)> {
+    fn begin(&self, options: FileOptions, confirmed_revision: Option<u64>) -> Result<(PathBuf, Arc<AtomicBool>)> {
         let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if inner.state.phase.running() || inner.dialog_open {
-            return Err(CommandError::new("file_busy", ""));
-        }
+        inner.check_replacement(confirmed_revision)?;
         let path = inner.path.clone().ok_or_else(|| CommandError::new("file_pick", ""))?;
-        // The new job replaces the previous result; its own guard covers the work from here.
-        drop(inner.release());
         inner.cancel = Arc::new(AtomicBool::new(false));
         inner.state.revision += 1;
         inner.state.phase = Phase::Decoding;
-        inner.state.result = None;
+        inner.previous = inner.state.result.take().map(|result| (result, inner.state.options.clone()));
         inner.state.error = None;
         inner.state.progress = None;
         inner.state.options = options;
@@ -140,8 +148,7 @@ impl FileJobs {
         FileEvent::from(&inner.state)
     }
 
-    /// A completed result keeps `work` until it is saved, copied, discarded or replaced;
-    /// otherwise the guard is released here.
+    /// A successful run replaces the previous result. A failed or cancelled run restores it.
     fn finish(&self, result: Result<FileResult>, work: Option<WorkGuard>) -> FileEvent {
         let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         inner.state.revision += 1;
@@ -154,12 +161,17 @@ impl FileJobs {
                     inner.state.result = Some(result);
                     inner.state.unsaved = true;
                     inner.retained = work;
+                    inner.previous = None;
                 }
                 Err(error) => {
                     inner.state.phase = Phase::Failed;
                     inner.state.error = Some(error);
                 }
             }
+        }
+        if let Some((result, options)) = inner.previous.take() {
+            inner.state.result = Some(result);
+            inner.state.options = options;
         }
         FileEvent::from(&inner.state)
     }
@@ -183,6 +195,7 @@ impl FileJobs {
             inner.state.phase = Phase::Idle;
             inner.state.result = None;
             inner.state.progress = None;
+            inner.state.error = None;
         }
         inner.state.clone()
     }
@@ -205,15 +218,13 @@ impl FileJobs {
     }
 }
 
-pub async fn pick(app: AppHandle) -> Result<FileState> {
+pub async fn pick(app: AppHandle, confirmed_revision: Option<u64>) -> Result<FileState> {
     let jobs = app.state::<Arc<FileJobs>>().inner().clone();
     let lang = app.state::<Arc<AppCore>>().settings.current().lang;
     let app_events = app.clone();
     {
         let mut inner = jobs.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if inner.state.phase.running() || inner.dialog_open {
-            return Err(CommandError::new("file_busy", ""));
-        }
+        inner.check_replacement(confirmed_revision)?;
         inner.dialog_open = true;
     }
     let selected = tauri::async_runtime::spawn_blocking(move || {
@@ -277,7 +288,12 @@ fn client(core: &AppCore, mut profile: Profile, options: &FileOptions) -> Result
 }
 
 /// Reusable app hook, independent of invoke commands. Jobs snapshot active settings at start.
-pub fn start(app: AppHandle, core: Arc<AppCore>, mut options: FileOptions) -> Result<FileState> {
+pub fn start(
+    app: AppHandle,
+    core: Arc<AppCore>,
+    mut options: FileOptions,
+    confirmed_revision: Option<u64>,
+) -> Result<FileState> {
     if let Some(language) = &options.language {
         if language != "auto" && opit_core::provider::language::normalize(language).is_none() {
             return Err(CommandError::new("file_language", ""));
@@ -294,7 +310,7 @@ pub fn start(app: AppHandle, core: Arc<AppCore>, mut options: FileOptions) -> Re
     }
     let jobs = app.state::<Arc<FileJobs>>().inner().clone();
     let work = core.controller.begin_file_work().ok_or_else(|| CommandError::new("file_blocked_by_update", ""))?;
-    let (path, cancel) = jobs.begin(options.clone())?;
+    let (path, cancel) = jobs.begin(options.clone(), confirmed_revision)?;
     let initial = jobs.snapshot();
     let handle = tauri::async_runtime::handle();
     let worker_jobs = jobs.clone();
@@ -345,7 +361,8 @@ pub fn transcribe_path(
     } else {
         None
     };
-    let samples = files::decode::decode(path, cancel).map_err(|e| file_error(e, settings.lang, path))?;
+    let source = open_media_file(path).map_err(|e| file_error(e, settings.lang, path))?;
+    let samples = files::decode::decode_file(source, path, cancel).map_err(|e| file_error(e, settings.lang, path))?;
     let ctx = PipelineContext {
         primary: &primary,
         fallback: fallback.as_ref(),
@@ -368,6 +385,31 @@ pub fn transcribe_path(
         .map_err(|e| file_error(e, settings.lang, path))?;
     result.cleanup_failed |= wants_cleanup && cleanup.is_none();
     Ok(result)
+}
+
+fn open_media_file(path: &std::path::Path) -> std::result::Result<std::fs::File, FileError> {
+    let invalid = || FileError::Decode("read");
+    #[cfg(not(windows))]
+    if !path.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    let file = std::fs::File::open(path).map_err(|_| invalid())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{FILE_TYPE_DISK, GetFileType},
+        };
+        // The handle stays owned by `file` and is passed unchanged to the decoder.
+        if unsafe { GetFileType(HANDLE(file.as_raw_handle())) } != FILE_TYPE_DISK {
+            return Err(invalid());
+        }
+    }
+    if !file.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    Ok(file)
 }
 
 fn file_error(error: FileError, lang: Lang, path: &std::path::Path) -> CommandError {
@@ -435,22 +477,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn media_inputs_require_a_regular_file_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.wav");
+        std::fs::write(&path, b"sample").unwrap();
+        assert_eq!(open_media_file(&path).unwrap().metadata().unwrap().len(), 6);
+        assert!(open_media_file(dir.path()).is_err());
+        #[cfg(windows)]
+        assert!(open_media_file(std::path::Path::new("NUL")).is_err());
+    }
+
+    #[test]
     fn only_picked_files_start_one_worker_and_cancellation_wins_completion_race() {
         let jobs = FileJobs::default();
-        assert_eq!(jobs.begin(FileOptions::default()).unwrap_err().code, "file_pick");
+        assert_eq!(jobs.begin(FileOptions::default(), None).unwrap_err().code, "file_pick");
         jobs.0.lock().unwrap().path = Some(PathBuf::from("test.wav"));
-        let (_, cancel) = jobs.begin(FileOptions::default()).unwrap();
-        assert_eq!(jobs.begin(FileOptions::default()).unwrap_err().code, "file_busy");
+        let (_, cancel) = jobs.begin(FileOptions::default(), None).unwrap();
+        assert_eq!(jobs.begin(FileOptions::default(), None).unwrap_err().code, "file_busy");
         jobs.cancel();
         assert!(cancel.load(Ordering::Relaxed));
         jobs.finish(Ok(FileResult::default()), None);
         assert_eq!(jobs.snapshot().phase, Phase::Cancelled);
         assert!(jobs.snapshot().result.is_none());
-        let (_, next) = jobs.begin(FileOptions::default()).unwrap();
+        let (_, next) = jobs.begin(FileOptions::default(), None).unwrap();
         assert!(!next.load(Ordering::Relaxed));
         jobs.finish(Err(CommandError::new("file_worker", "")), None);
         assert_eq!(jobs.snapshot().phase, Phase::Failed);
-        assert!(jobs.begin(FileOptions::default()).is_ok());
+        assert!(jobs.begin(FileOptions::default(), None).is_ok());
     }
 
     fn picked() -> FileJobs {
@@ -473,7 +526,7 @@ mod tests {
     fn an_unsaved_result_blocks_updates_until_saved_copied_discarded_or_replaced() {
         let (handle, _inbox) = crate::controller::channel();
         let complete = |jobs: &FileJobs| {
-            jobs.begin(FileOptions::default()).unwrap();
+            jobs.begin(FileOptions::default(), None).unwrap();
             jobs.finish(Ok(FileResult::default()), Some(handle.begin_file_work().unwrap()));
             assert!(jobs.snapshot().unsaved);
             assert!(update_blocked(&handle), "an update would discard the in-memory result");
@@ -497,21 +550,46 @@ mod tests {
         assert!(state.revision > revision);
         assert!(!update_blocked(&handle));
 
-        // Replaced by a new job: only the new worker's guard remains.
+        // A failed rerun restores the result and keeps the original work guard.
         complete(&jobs);
+        let revision = jobs.snapshot().revision;
+        assert_eq!(jobs.begin(FileOptions::default(), None).unwrap_err().code, "file_unsaved");
+        let stale = Some(revision - 1);
+        assert_eq!(jobs.0.lock().unwrap().check_replacement(stale).unwrap_err().code, "file_unsaved");
         let running = handle.begin_file_work().unwrap();
-        jobs.begin(FileOptions::default()).unwrap();
-        assert!(!jobs.snapshot().unsaved);
-        drop(running);
-        assert!(!update_blocked(&handle));
+        jobs.begin(FileOptions::default(), Some(revision)).unwrap();
+        assert!(jobs.snapshot().result.is_none());
+        jobs.finish(Err(CommandError::new("file_worker", "")), Some(running));
+        let restored = jobs.snapshot();
+        assert!(restored.unsaved && restored.result.is_some() && restored.error.is_some());
+        assert!(update_blocked(&handle));
 
-        // Failed and cancelled jobs keep nothing.
-        jobs.finish(Err(CommandError::new("file_worker", "")), Some(handle.begin_file_work().unwrap()));
-        assert!(!update_blocked(&handle));
-        jobs.begin(FileOptions::default()).unwrap();
+        // A cancelled rerun also restores the result.
+        jobs.begin(FileOptions::default(), Some(restored.revision)).unwrap();
         jobs.cancel();
         jobs.finish(Ok(FileResult::default()), Some(handle.begin_file_work().unwrap()));
-        assert!(!jobs.snapshot().unsaved);
+        let restored = jobs.snapshot();
+        assert_eq!(restored.phase, Phase::Cancelled);
+        assert!(restored.unsaved && restored.result.is_some());
+
+        // A successful rerun replaces the result and releases the original work guard.
+        jobs.begin(FileOptions::default(), Some(restored.revision)).unwrap();
+        jobs.finish(
+            Ok(FileResult { text: "new".into(), ..Default::default() }),
+            Some(handle.begin_file_work().unwrap()),
+        );
+        let replaced = jobs.snapshot();
+        assert_eq!(replaced.result.unwrap().text, "new");
+        assert!(replaced.unsaved && update_blocked(&handle));
+        jobs.handled(replaced.revision);
+        assert!(!update_blocked(&handle));
+
+        // A cancelled first run has no result to restore.
+        jobs.discard(replaced.revision);
+        jobs.begin(FileOptions::default(), None).unwrap();
+        jobs.cancel();
+        jobs.finish(Ok(FileResult::default()), Some(handle.begin_file_work().unwrap()));
+        assert!(!jobs.snapshot().unsaved && jobs.snapshot().result.is_none());
         assert!(!update_blocked(&handle));
     }
 }

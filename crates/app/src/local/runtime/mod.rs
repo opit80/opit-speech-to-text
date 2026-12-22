@@ -3,4 +3,4 @@ pub(super) mod server;
 pub(super) mod windows;
 
 pub use windows::BUILDS;
-pub(super) use windows::{extract, find_server};
+pub(super) use windows::{MANIFEST, extract, plain_directory, verify_runtime};

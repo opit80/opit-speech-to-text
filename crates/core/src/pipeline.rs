@@ -171,17 +171,18 @@ where
         }
         result = call(ctx.primary, &primary_audio, audio, ctx).await;
     }
-    let mut used = ctx.primary;
-    let mut used_fallback = false;
+    let mut fallback = ctx.fallback;
     let mut delays = PATIENT_DELAYS.into_iter().enumerate();
     loop {
-        // A fallback failure must not discard the primary's rate-limit deadline.
-        let primary_retry_after = result.as_ref().err().and_then(ProviderError::retry_after).unwrap_or_default();
-        if let Err(err) = &result
-            && err.is_retryable()
-            && let Some(fallback) = ctx.fallback
-        {
-            let format = fallback.profile().audio_format;
+        let primary_error = match result {
+            Ok(raw) => return Ok((raw, ctx.primary, false)),
+            Err(err) if err.is_retryable() => err,
+            Err(err) => return Err(err.into()),
+        };
+        let primary_retry_after = primary_error.retry_after().unwrap_or_default();
+        let mut retry_error = primary_error;
+        if let Some(provider) = fallback {
+            let format = provider.profile().audio_format;
             let encoded = if format == primary_audio.format {
                 &primary_audio
             } else {
@@ -190,26 +191,21 @@ where
                 }
                 fallback_audio.as_ref().expect("fallback audio was encoded above")
             };
-            result = call(fallback, encoded, audio, ctx).await;
-            used = fallback;
-            used_fallback = true;
+            match call(provider, encoded, audio, ctx).await {
+                Ok(raw) => return Ok((raw, provider, true)),
+                Err(err) if err.is_retryable() => retry_error = err,
+                Err(_) => fallback = None,
+            }
         }
-        let err = match &result {
-            Ok(_) => break,
-            Err(err) if err.is_retryable() => err,
-            Err(err) => return Err(err.clone().into()),
-        };
-        let Some((rung, seconds)) = delays.next() else { return Err(err.clone().into()) };
-        let delay = Duration::from_secs(seconds).max(primary_retry_after).max(err.retry_after().unwrap_or_default());
-        let progress = RetryWait { kind: err.code(), seconds: delay.as_secs(), attempt: rung + 2, total: 5 };
+        let Some((rung, seconds)) = delays.next() else { return Err(retry_error.into()) };
+        let delay =
+            Duration::from_secs(seconds).max(primary_retry_after).max(retry_error.retry_after().unwrap_or_default());
+        let progress = RetryWait { kind: retry_error.code(), seconds: delay.as_secs(), attempt: rung + 2, total: 5 };
         if !wait(progress, delay).await {
             return Err(PipelineError::RetryCancelled);
         }
         result = call(ctx.primary, &primary_audio, audio, ctx).await;
-        used = ctx.primary;
-        used_fallback = false;
     }
-    Ok((result?, used, used_fallback))
 }
 
 /// Apply exactly the batch postprocessing to a streaming final after the speech gate passes.
@@ -558,6 +554,26 @@ mod tests {
         assert!(matches!(prepare(&silent).unwrap_err(), PipelineError::NoSpeech { .. }));
         let ok = speech();
         assert_eq!((ok.audio_ms, ok.samples.len()), (1_000, 16_000));
+    }
+
+    #[tokio::test]
+    async fn permanent_fallback_failure_only_retires_the_fallback() {
+        let rules = RuleSet::empty();
+        let primary = Scripted::new(
+            "primary",
+            vec![Err(ProviderError::Server(503)); 3].into_iter().chain([Ok("recovered")]).collect(),
+        );
+        let fallback = Scripted::new("fallback", vec![Err(ProviderError::Unauthorized(401))]);
+        let mut waits = Vec::new();
+        let result = transcribe_with_wait(&speech(), &ctx(&primary, Some(&fallback), &rules), |_, delay| {
+            waits.push(delay.as_secs());
+            async { true }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.profile_id, "primary");
+        assert_eq!(waits, [0, 10, 30]);
+        assert_eq!((primary.calls(), fallback.calls()), (4, 1));
     }
 
     #[test]

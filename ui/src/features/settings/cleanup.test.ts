@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
+import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
 import type { CleanupConfig } from "../../lib/bridge/types";
 
 const config: CleanupConfig = {
@@ -11,6 +11,15 @@ describe("cleanup form", () => {
   it("accepts local and unknown models", () => {
     expect(cleanupValid(config)).toBe(true);
     expect(cleanupValid({ ...config, base_url: "https://inference.baseten.co/v1" })).toBe(true);
+  });
+  it("allows HTTP only for loopback chat endpoints", () => {
+    for (const base_url of ["http://localhost:8080/v1", "http://127.10.20.30/v1", "http://[::1]/v1", "https://remote.example/v1"]) {
+      expect(cleanupValid({ ...config, base_url })).toBe(true);
+    }
+    for (const base_url of ["http://remote.example/v1", "http://192.168.0.8/v1", "http://127.example/v1", "http://[::]/v1"]) {
+      expect(chatEndpointIssue(base_url)).toBe("insecure");
+      expect(cleanupValid({ ...config, base_url })).toBe(false);
+    }
   });
   it("rejects invalid URLs, credential URLs, missing models and invalid timeouts", () => {
     for (const change of [{ base_url: "file:///tmp/model" }, { base_url: "https://secret@host/v1" },

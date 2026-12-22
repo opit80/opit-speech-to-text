@@ -13,8 +13,8 @@ pub(super) fn toggle_dictation(core: Core<'_>) {
 }
 
 #[tauri::command]
-pub(super) fn cancel_dictation(core: Core<'_>) {
-    core.controller.send(Msg::Cancel);
+pub(super) fn cancel_dictation(core: Core<'_>, action: crate::controller::CancelAction) {
+    core.controller.send(Msg::CancelFromUi(action));
 }
 
 #[tauri::command]
