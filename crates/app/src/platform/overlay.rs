@@ -178,7 +178,8 @@ pub(crate) fn fit_status(value: &str, width: i32, measure: impl Fn(&str) -> i32)
     lines.join("\n")
 }
 
-/// Keep the most recent words visible using actual font metrics, including long tokens.
+/// Keep the most recent words visible using actual font metrics. Whole words are dropped first; only
+/// a last word that does not fit on its own is cut.
 pub(crate) fn fit_live(value: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
     let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut tail = normalized.as_str();
@@ -189,7 +190,10 @@ pub(crate) fn fit_live(value: &str, width: i32, measure: impl Fn(&str) -> i32) -
         if fitted.replace('\n', " ") == candidate {
             return fitted;
         }
-        tail = &tail[tail.chars().next().unwrap().len_utf8()..];
+        tail = match tail.split_once(' ') {
+            Some((_, rest)) => rest,
+            None => &tail[tail.chars().next().unwrap().len_utf8()..],
+        };
         shortened = true;
     }
     String::new()
@@ -378,6 +382,14 @@ mod tests {
         assert!(token.ends_with('ğ'));
         assert!(token.chars().count() <= 10);
         assert_eq!(fit_live("ğüş", 20, measure), "ğüş");
+    }
+
+    #[test]
+    fn live_text_drops_whole_words_before_cutting_one() {
+        let measure = |s: &str| s.chars().count() as i32;
+        assert_eq!(fit_live("bir iki", 10, measure), "bir iki");
+        assert_eq!(fit_live("toplantıdan önce taslağı gönderelim", 12, measure), "…taslağı\ngönderelim");
+        assert!(fit_live("kısa çokuzunbirkelimeolduğuiçinsığmaz", 6, measure).ends_with("maz"));
     }
 
     #[test]

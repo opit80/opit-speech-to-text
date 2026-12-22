@@ -30,6 +30,11 @@ const BAR: i32 = 3;
 const BAR_STEP: i32 = 6;
 const BAR_MAX: i32 = 26;
 const MIN_BARS: i32 = 10;
+/// While live text is shown it takes the place of the status, in a wider and slightly taller panel.
+const LIVE_WIDTH: i32 = 480;
+const LIVE_HEIGHT: i32 = 60;
+/// Longest detail below the clock.
+const LIVE_DETAIL: i32 = 110;
 /// Transparent room around the panel for its shadow.
 pub(super) const SHADOW: i32 = 14;
 
@@ -289,25 +294,38 @@ impl Layout {
             // Room for minutes with two digits, so the panel does not jump at 10:00.
             let timer_width =
                 view.recording.as_ref().map_or(0, |_| measure(dc, fonts.text, "00:00").max(s(36)) + s(14));
+            // A pause needs its own words; the text returns when the recording goes on.
+            let paused = view.recording.as_ref().is_some_and(|r| r.paused);
+            if let Some(live) = view.live_text.as_deref().filter(|text| !paused && !text.trim().is_empty()) {
+                let detail = fit_line(&view.detail, s(LIVE_DETAIL), |v| measure(dc, fonts.small, v));
+                let side = timer_width.max(measure(dc, fonts.small, &detail) + s(14));
+                let room = s(LIVE_WIDTH - TEXT_LEFT - 16 - (MIN_BARS * BAR_STEP - (BAR_STEP - BAR)) - PAD) - side;
+                return Self {
+                    // One size from the first word on, however long the text gets.
+                    width: s(LIVE_WIDTH),
+                    height: s(LIVE_HEIGHT),
+                    lines: Vec::new(),
+                    detail,
+                    live: lines(fit_live(live, room, |v| measure(dc, fonts.text, v))),
+                    bars: MIN_BARS,
+                    timer_width: side,
+                    button_width: 0,
+                    stacked: false,
+                };
+            }
             let around = s(TEXT_LEFT + 16 + PAD) + timer_width;
             let room = (max - around - s(MIN_BARS * BAR_STEP)).max(0);
             let status = fit_line(&view.text, room, |v| measure(dc, fonts.strong, v));
             let detail = fit_line(&view.detail, room, |v| measure(dc, fonts.small, v));
             let text = measure(dc, fonts.strong, &status).max(measure(dc, fonts.small, &detail));
-            let live = view
-                .live_text
-                .as_ref()
-                .map_or_else(Vec::new, |live| lines(fit_live(live, max - s(2 * PAD), |v| measure(dc, fonts.text, v))));
-            let has_live = view.live_text.is_some();
             let natural = around + text + s(WAVE_BARS as i32 * BAR_STEP - (BAR_STEP - BAR));
-            let width = if has_live { max } else { natural.min(max) };
+            let width = natural.min(max);
             Self {
                 width,
-                // Two lines from the first word on, so the panel grows once and not per line.
-                height: s(HEIGHT) + if has_live { s(2 * LINE + 10) } else { 0 },
+                height: s(HEIGHT),
                 lines: vec![status],
                 detail,
-                live,
+                live: Vec::new(),
                 bars: ((width - around - text + s(BAR_STEP - BAR)) / s(BAR_STEP).max(1)).clamp(0, WAVE_BARS as i32),
                 timer_width,
                 button_width: 0,
@@ -365,7 +383,8 @@ pub(super) fn draw(frame: &Frame, fonts: &Fonts) -> Option<Picture> {
         right: margin + right,
         bottom: margin + bottom,
     };
-    let row = s(HEIGHT);
+    let live = !layout.live.is_empty();
+    let row = if live { h } else { s(HEIGHT) };
     let center = ((margin + s(PAD)) as f32 + s(ICON) as f32 / 2.0, margin as f32 + row as f32 / 2.0);
 
     if let Some(level) = view.level {
@@ -382,7 +401,13 @@ pub(super) fn draw(frame: &Frame, fonts: &Fonts) -> Option<Picture> {
         }
         let left = s(TEXT_LEFT);
         let status = layout.lines.first().map_or("", String::as_str);
-        if layout.detail.is_empty() {
+        if live {
+            let first = (h - layout.live.len() as i32 * s(LINE)) / 2;
+            for (index, line) in layout.live.iter().enumerate() {
+                let top = first + index as i32 * s(LINE);
+                p.text(line, rect(left, top, w, top + s(LINE)), fonts.text, palette.fg, DT_LEFT);
+            }
+        } else if layout.detail.is_empty() {
             p.text(status, rect(left, 0, w, row), fonts.strong, palette.fg, DT_LEFT);
         } else {
             let top = (row - s(LINE + SMALL_LINE)) / 2;
@@ -404,11 +429,14 @@ pub(super) fn draw(frame: &Frame, fonts: &Fonts) -> Option<Picture> {
         }
         if let Some(timing) = &view.recording {
             let elapsed = format_elapsed(timing.elapsed_at(Instant::now()));
-            p.text(&elapsed, rect(end, 0, w - s(PAD), row), fonts.text, palette.fg, DT_RIGHT);
-        }
-        for (index, line) in layout.live.iter().enumerate() {
-            let top = row + index as i32 * s(LINE);
-            p.text(line, rect(s(PAD), top, w - s(PAD), top + s(LINE)), fonts.text, palette.fg, DT_LEFT);
+            // Next to live text the detail moves below the clock.
+            let below = if live && !layout.detail.is_empty() { s(SMALL_LINE) } else { 0 };
+            let top = (row - s(LINE) - below) / 2;
+            p.text(&elapsed, rect(end, top, w - s(PAD), top + s(LINE)), fonts.text, palette.fg, DT_RIGHT);
+            if below > 0 {
+                let area = rect(end, top + s(LINE), w - s(PAD), top + s(LINE) + below);
+                p.text(&layout.detail, area, fonts.small, muted, DT_RIGHT);
+            }
         }
     } else {
         draw_icon(&mut p, view.tone, center, k, accent, palette.bg, frame.spin);
@@ -556,10 +584,15 @@ mod tests {
             size(&recording("Listening", "Clean", 0, false, None)),
             size(&recording("Listening", "Clean", 600, false, None))
         );
-        assert_eq!(
-            size(&recording("Listening", "Clean", 0, false, Some("one"))),
-            size(&recording("Listening", "Clean", 9, false, Some(&"many words ".repeat(30))))
-        );
+        let live = |text: &str, paused| recording("Listening", "Clean", 9, paused, Some(text));
+        let long = layout(&live(&"many words ".repeat(30), false));
+        assert_eq!(size(&live("one", false)), (long.width, long.height));
+        assert_eq!((long.live.len(), long.height), (2, LIVE_HEIGHT));
+        // Live text replaces the status, not the style; before the first word and in a pause the status is back.
+        assert_eq!((long.lines.len(), long.detail.as_str()), (0, "Clean"));
+        for waiting in [live(" ", false), live("one", true)] {
+            assert_eq!(layout(&waiting), layout(&recording("Listening", "Clean", 9, false, None)));
+        }
     }
 
     #[test]
@@ -603,7 +636,12 @@ mod tests {
                         "Toplantıdan önce GitHub değişikliklerini kontrol edelim, sonra taslağı cuma gününe kadar gönderelim",
                     ),
                 ),
-                wave,
+                wave.clone(),
+            ),
+            (recording(lang.listening(), "Düzenli", 4, false, Some("Bak, böyle.")), vec![0.4, 0.0, 0.0]),
+            (
+                recording(lang.listening(), "2 bekliyor · Resmî", 754, false, Some("Kısa bir cümle daha yazıyorum")),
+                vec![0.3; 25],
             ),
             (message(Tone::Busy, lang.transcribing(), None), vec![]),
             (message(Tone::Busy, lang.cleaning_skippable(), None), vec![]),
@@ -621,7 +659,7 @@ mod tests {
         ];
         let dpi = 144;
         let fonts = Fonts::new(dpi);
-        let mut sheet = Picture::new(scale(1000, dpi), scale(1020, dpi)).unwrap();
+        let mut sheet = Picture::new(scale(1080, dpi), scale(1160, dpi)).unwrap();
         let (width, half) = (sheet.width, sheet.width / 2);
         for (index, pixel) in sheet.pixels().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let value = if index as i32 % width < half { 32 } else { 232 };
