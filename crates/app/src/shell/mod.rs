@@ -79,6 +79,11 @@ pub fn run() {
         RunEvent::ExitRequested { code, api, .. } if code.is_none() && (cfg!(windows) || tray_available(app)) => {
             api.prevent_exit();
         }
+        RunEvent::WindowEvent { event: tauri::WindowEvent::CloseRequested { .. }, .. } => {
+            if let Some(save) = window::remember(app) {
+                std::thread::spawn(save);
+            }
+        }
         RunEvent::ExitRequested { code, api, .. } if exit_state.load(std::sync::atomic::Ordering::SeqCst) != 2 => {
             api.prevent_exit();
             if exit_state
@@ -94,9 +99,13 @@ pub fn run() {
                 core.controller.send(Msg::Shutdown);
                 (core.local.clone(), core.platform.media.clone())
             });
+            let placement = window::remember(app);
             let app = app.clone();
             let exit_state = exit_state.clone();
             tauri::async_runtime::spawn(async move {
+                if let Some(save) = placement {
+                    let _ = tauri::async_runtime::spawn_blocking(save).await;
+                }
                 // Bounded, so a stuck local server can never keep the app from exiting.
                 let stopped = match local {
                     Some((local, media)) => {
@@ -137,6 +146,8 @@ fn setup(app: &mut tauri::App, paths: Paths, start_hidden: bool) {
         updates::spawn_auto_check(handle.clone(), settings.clone());
     }
 
+    app.manage(window::Remembered::load(&paths.window));
+
     let history = HistoryAccess::start(paths.history_db.clone(), paths.audio.clone(), settings.clone());
 
     let (controller, inbox) = controller::channel();
@@ -176,6 +187,7 @@ fn setup(app: &mut tauri::App, paths: Paths, start_hidden: bool) {
         }
         loading_overlay.show(crate::platform::OverlayView {
             live_text: None,
+            pasted: None,
             tone: crate::platform::Tone::Busy,
             text: if loading {
                 loading_settings.current().lang.loading_local()
@@ -183,6 +195,7 @@ fn setup(app: &mut tauri::App, paths: Paths, start_hidden: bool) {
                 loading_settings.current().lang.transcribing()
             }
             .into(),
+            detail: String::new(),
             level: None,
             recording: None,
             button: None,

@@ -46,6 +46,10 @@ Default JSON fragment (other existing fields omitted):
 | `in_cycle` | boolean | `true`, including raw and custom entries; false excludes only cycling, not direct selection. |
 | `hotkey` | string array | `[]` disables direct selection. Uses the existing key names and validation below. |
 
+`cleanup.recent` lists the connections of services used before (`base_url`, `model`, `api_key_ref`,
+`reasoning_effort`), newest first and at most 12. The UI writes it when the service changes, so
+switching back restores the model. It never holds a key.
+
 `cleanup.active_style_id` is a string defaulting to `"clean"`; unknown ids normalize to
 `"clean"`. `hotkey.style_cycle_keys` is a string array defaulting to `[]` (off).
 
@@ -114,7 +118,7 @@ edits keep active trackers intact; unchanged key combinations preserve their pen
 even when another shortcut changes. Changing the active id through `save_config` also updates a live recording.
 `test_cleanup({config})` retains its `{before: string, after: string}` result and existing
 error contract; it tests the selected style/model. Raw returns the unchanged sample with
-no key lookup or HTTP call. `cleanup_presets` returns the additional style fields in every
+no key lookup or HTTP call. `cleanup_catalog` lists the other services without style fields. `cleanup_presets` returns the additional style fields in every
 preset config. The existing `cleanup_prompts` command still returns the clean EN/TR prompts.
 
 ## Events and history
@@ -163,8 +167,8 @@ for pause, Ask, cycle and direct style selection; autorepeat does not select twi
 style Ctrl release does not produce a lone-Ctrl dictation stop.
 
 The tray has a localized Style/Stil submenu with the active style checked. While recording,
-the selected name stays inline in the recording overlay, preserving its timing, level and
-pause state. Without a recording, switching displays the name for 1.5 seconds. Style choice
+the selected name stays in the recording overlay below the status, preserving its timing,
+level and pause state. Without a recording, switching displays the name for 1.5 seconds. Style choice
 does not change the separate Ask request-cleanup behavior, which uses clean. File import
 retains its subtitle formatting rules; raw skips its optional cleanup and model overrides
 are honored, while named prose prompts apply to live dictation and the cleanup test.

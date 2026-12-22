@@ -75,6 +75,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         local::local_delete,
         profiles::translate_languages,
         cleanup::cleanup_presets,
+        cleanup::cleanup_catalog,
         cleanup::cleanup_prompts,
         cleanup::test_cleanup,
         ask::ask_status,

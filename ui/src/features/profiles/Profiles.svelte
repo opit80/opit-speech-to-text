@@ -2,46 +2,60 @@
   import { tick, untrack } from "svelte";
   import { api } from "../../lib/bridge/api";
   import { app, errorText, saveConfig, t } from "../../lib/state/app.svelte";
-  import type { MessageKey } from "../../lib/i18n";
   import { supportsLiveText, uniqueProfileId } from "./profiles";
   import { toast } from "../../lib/state/toast.svelte";
   import type { Profile } from "../../lib/bridge/types";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Dialog from "../../lib/components/Dialog.svelte";
-  import Icon from "../../lib/components/Icon.svelte";
-  import PageHeader from "../../lib/components/PageHeader.svelte";
-  import ProfileForm, { KeySaveError } from "./ProfileForm.svelte";
+  import ChoiceTiles, { type ChoiceTile } from "../../lib/components/ChoiceTiles.svelte";
+  import ProfileForm, { KeySaveError, type ConnectionCheck } from "./ProfileForm.svelte";
+  import { keyPage, newKey, serviceItems, type ServiceItem } from "./service-list";
 
-  interface Editing {
-    profile: Profile;
-    isNew: boolean;
-    session: number;
-  }
-
-  const presetKeys: Record<string, MessageKey> = { groq: "profiles.preset.groq", openai: "profiles.preset.openai", elevenlabs: "profiles.preset.elevenlabs", deepgram: "profiles.preset.deepgram", local: "profiles.preset.local" };
   let presets = $state<Profile[]>([]);
   let presetsBusy = $state(true);
   let presetsError = $state<string | null>(null);
   let keyState = $state<Record<string, boolean>>({});
   let keysError = $state<string | null>(null);
   let keysRevision = $state(0);
-  let editing = $state<Editing | null>(null);
-  let menuOpen = $state(false);
-  let menu = $state<HTMLElement>();
-  let activeBusy = $state<string | null>(null);
+  // The service whose form is shown; null follows the active one.
+  let selected = $state<string | null>(null);
+  // Forms stay mounted once opened, so looking at another service keeps what was typed.
+  let opened = $state<string[]>([]);
+  // Bumped after a save: that form starts again from the stored values.
+  let sessions = $state<Record<string, number>>({});
+  let checks = $state<Record<string, ConnectionCheck>>({});
+  let extra = $state<Profile | null>(null);
+  let root = $state<HTMLElement>();
   let listError = $state<string | null>(null);
   let deleteTarget = $state<Profile | null>(null);
   let deleteOpen = $state(false);
   let deleteBusy = $state(false);
   let deleteError = $state<string | null>(null);
-  let sessions = 0;
   let disposed = false;
 
   const profiles = $derived(app.config?.profiles ?? []);
   const activeId = $derived(app.config?.active_profile_id ?? "");
   // The marker matters only while live text is switched on.
   const liveText = $derived(app.config?.recording.live_text ?? false);
+  const items = $derived(serviceItems(profiles, presets, extra));
+  const current = $derived(items.some((item) => item.key === selected) ? selected! : activeId);
+  const tiles = $derived(items.map(tile));
+
+  function tile({ key, profile, isNew }: ServiceItem): ChoiceTile {
+    const local = profile.provider === "local_whisper";
+    const label = isNew && !profile.id ? t("services.custom") : local && isNew ? t("profiles.preset.local") : profile.name;
+    if (isNew) {
+      return { value: key, label };
+    }
+    const noKey = !!profile.api_key_ref && keyState[profile.api_key_ref] === false;
+    const active = key === activeId;
+    const state = t(noKey ? "services.key_needed" : active ? "services.in_use" : "services.ready");
+    return {
+      value: key, label, active, tone: noKey ? "warning" : active ? "success" : undefined,
+      note: liveText && supportsLiveText(profile.provider) ? `${state} · ${t("profiles.live_badge")}` : state,
+    };
+  }
 
   async function loadPresets() {
     presetsBusy = true;
@@ -78,54 +92,25 @@
     return () => { stale = true; };
   });
 
-  function isPreset(id: string): boolean {
-    return Object.hasOwn(presetKeys, id);
+  function select(key: string) {
+    if (!opened.includes(current)) opened.push(current);
+    selected = key;
   }
 
-  function presetLabel(preset: Profile): string {
-    return t(isPreset(preset.id) ? presetKeys[preset.id] : "profiles.preset.custom");
-  }
-
-  function closeMenu(focusToggle: boolean) {
-    menuOpen = false;
-    if (focusToggle) void tick().then(() => menu?.querySelector<HTMLButtonElement>("button")?.focus());
-  }
-
-  function windowClick(event: MouseEvent) {
-    if (menuOpen && !(event.target instanceof Node && menu?.contains(event.target))) closeMenu(false);
-  }
-
-  function windowKey(event: KeyboardEvent) {
-    if (menuOpen && event.key === "Escape") closeMenu(true);
-  }
-
-  function startAdd(preset: Profile) {
-    menuOpen = false;
+  function addSecond(profile: Profile) {
     const ids = profiles.map((p) => p.id);
-    const draft: Profile = $state.snapshot(preset);
-    if (!isPreset(draft.id)) {
-      // Custom server: the form chooses the id and credential reference when it is saved.
-      Object.assign(draft, { id: "", name: "", base_url: "", model: "", api_key_ref: "" });
-    } else if (ids.includes(draft.id)) {
-      // A second account of the same provider gets its own id and key.
-      draft.id = uniqueProfileId(draft.name, ids);
-    }
-    editing = { profile: draft, isNew: true, session: ++sessions };
+    const id = uniqueProfileId(profile.name, ids);
+    extra = { ...$state.snapshot(profile), id, name: uniqueName(profile.name) };
+    select(newKey(id));
+    void tick().then(() => root?.querySelector<HTMLElement>("input:checked")?.focus());
   }
 
-  function startEdit(profile: Profile) {
-    editing = { profile: $state.snapshot(profile), isNew: false, session: ++sessions };
+  function uniqueName(name: string): string {
+    for (let n = 2; ; n++) if (!profiles.some((p) => p.name === `${name} ${n}`)) return `${name} ${n}`;
   }
 
-  function closeForm() {
-    editing = null;
-    keysRevision++;
-  }
-
-  async function saveProfile(profile: Profile, key: string | null) {
-    const current = editing;
-    if (!current) return;
-    const originalId = current.isNew ? null : current.profile.id;
+  async function saveProfile(item: ServiceItem, profile: Profile, key: string | null, use: boolean) {
+    const originalId = item.isNew ? null : item.profile.id;
     if (key !== null && profile.api_key_ref) {
       try {
         await api.setApiKey(profile.api_key_ref, key, { kind: "profile", id: profile.id });
@@ -139,21 +124,45 @@
       else config.profiles.push(profile);
     });
     if (disposed) return;
-    closeForm();
+    // Not `current`: a new service has just left the list under its old key.
+    const shown = (selected ?? activeId) === item.key;
+    opened = opened.filter((k) => k !== item.key);
+    if (extra?.id === profile.id) extra = null;
+    delete checks[profile.id];
+    sessions[item.key] = (sessions[item.key] ?? 0) + 1;
+    if (shown) selected = profile.id;
+    keysRevision++;
     toast(t("profiles.saved"));
+    // The form starts again, so its focused button is gone.
+    if (shown) void tick().then(() => root?.querySelector<HTMLElement>("[data-shown] [data-test-connection]")?.focus());
+    void finishSave(profile, (key !== null || item.isNew) && profile.provider !== "local_whisper", use);
+  }
+
+  /** Checks a new key or service and switches to it only when it answers. */
+  async function finishSave(profile: Profile, verify: boolean, use: boolean) {
+    if (verify) {
+      const check: ConnectionCheck = { state: "busy" };
+      checks[profile.id] = check;
+      const pending = checks[profile.id];
+      try {
+        await api.testConnection(profile, null);
+        if (checks[profile.id] !== pending) return;
+        checks[profile.id] = { state: "ok" };
+      } catch (error) {
+        if (checks[profile.id] === pending) checks[profile.id] = { state: "failed", error: errorText(error) };
+        return;
+      }
+    }
+    if (use && !disposed) await makeActive(profile.id);
   }
 
   async function makeActive(id: string) {
-    if (activeBusy !== null || disposed) return;
-    activeBusy = id;
     listError = null;
     try {
       await api.setActiveProfile(id);
       // The config-changed event updates the live config.
     } catch (error) {
       if (!disposed) listError = errorText(error);
-    } finally {
-      if (!disposed) activeBusy = null;
     }
   }
 
@@ -174,7 +183,7 @@
         if (config.active_profile_id === target.id) return;
         config.profiles = config.profiles.filter((p) => p.id !== target.id);
       });
-      if (!disposed) deleteOpen = false;
+      if (!disposed) { deleteOpen = false; selected = null; }
       const ref = target.api_key_ref;
       const removed = !saved.profiles.some((p) => p.id === target.id);
       if (removed && ref) {
@@ -192,81 +201,28 @@
   }
 </script>
 
-<svelte:window onclick={windowClick} onkeydown={windowKey} />
-
-<div>
-  <PageHeader title={t("profiles.title")}>
-    {#snippet actions()}
-      {#if !editing}
-        <div class="add" bind:this={menu}>
-          <Button variant="primary" aria-expanded={menuOpen} aria-controls="profile-presets"
-            busy={presetsBusy} disabled={!presets.length} onclick={() => menuOpen = !menuOpen}>
-            <Icon name="plus" />{t("profiles.add")}
-          </Button>
-          <ul id="profile-presets" class="menu" hidden={!menuOpen}>
-            {#each presets as preset (preset.id)}
-              <li><button type="button" onclick={() => startAdd(preset)}>{presetLabel(preset)}</button></li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-    {/snippet}
-  </PageHeader>
-
-  {#if editing}
-    {#key editing.session}
-      <ProfileForm profile={editing.profile} all={profiles} isNew={editing.isNew} onsave={saveProfile} oncancel={closeForm} />
-    {/key}
-  {:else}
-    <div class="stack">
-      {#if presetsError}
-        <Banner tone="error">
-          {presetsError}
-          {#snippet action()}<Button busy={presetsBusy} onclick={() => void loadPresets()}>{t("common.retry")}</Button>{/snippet}
-        </Banner>
-      {/if}
-      {#if keysError}<Banner tone="error">{keysError}</Banner>{/if}
-      {#if listError}<Banner tone="error">{listError}</Banner>{/if}
-      <ul class="profiles">
-        {#each profiles as profile (profile.id)}
-          {@const active = profile.id === activeId}
-          {@const fallback = profiles.find((p) => p.id === profile.fallback_profile_id)}
-          <li class="card stack">
-            <div class="head">
-              <h2>{profile.name}</h2>
-              <div class="badges">
-                {#if active}<span class="badge success">{t("profiles.active")}</span>{/if}
-                {#if liveText && supportsLiveText(profile.provider)}<span class="badge">{t("profiles.live_badge")}</span>{/if}
-                {#if profile.api_key_ref && keyState[profile.api_key_ref] === false}
-                  <span class="badge warning"><Icon name="key" size={12} />{t("profiles.no_key")}</span>
-                {/if}
-                {#if profile.provider !== "local_whisper" && profile.base_url.trim().toLowerCase().startsWith("http://")}
-                  <span class="badge warning"><Icon name="warning" size={12} />{t("profiles.insecure")}</span>
-                {/if}
-                {#if fallback}<span class="badge">{t("profiles.fallback_badge", { name: fallback.name })}</span>{/if}
-              </div>
-            </div>
-            <div class="details">
-              {#if profile.provider !== "local_whisper"}<p class="mono muted url">{profile.base_url}</p>{/if}
-              <p class="mono">{profile.model}</p>
-            </div>
-            <div class="row">
-              {#if !active}
-                <Button busy={activeBusy === profile.id} disabled={activeBusy !== null} onclick={() => void makeActive(profile.id)}>
-                  {t("profiles.make_active")}
-                </Button>
-              {/if}
-              <Button onclick={() => startEdit(profile)}>{t("common.edit")}</Button>
-              <Button variant="ghost" disabled={active} title={active ? t("profiles.cannot_delete_active") : undefined}
-                onclick={() => askDelete(profile)}>
-                <Icon name="trash" />{t("common.delete")}
-              </Button>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    </div>
+<div class="stack service" bind:this={root}>
+  {#if presetsError}
+    <Banner tone="error">
+      {presetsError}
+      {#snippet action()}<Button busy={presetsBusy} onclick={() => void loadPresets()}>{t("common.retry")}</Button>{/snippet}
+    </Banner>
   {/if}
+  {#if keysError}<Banner tone="error">{keysError}</Banner>{/if}
+  {#if listError}<Banner tone="error">{listError}</Banner>{/if}
+  <ChoiceTiles legend={t("profiles.title")} options={tiles} value={current} onchange={select} />
+  {#each items as item (item.key)}
+    {#if item.key === current || opened.includes(item.key)}
+      <div hidden={item.key !== current} data-shown={item.key === current || undefined}>
+        {#key sessions[item.key]}
+          <ProfileForm profile={item.profile} all={profiles} isNew={item.isNew} active={item.key === activeId} check={checks[item.key]}
+            onsave={(profile, key, use) => saveProfile(item, profile, key, use)} onuse={() => makeActive(item.profile.id)}
+            ondelete={() => askDelete(item.profile)} onkeyremoved={() => { delete checks[item.key]; keysRevision++; }}
+            onduplicate={keyPage(item.profile) ? () => addSecond(item.profile) : undefined} />
+        {/key}
+      </div>
+    {/if}
+  {/each}
 </div>
 
 <Dialog bind:open={deleteOpen} title={t("profiles.delete_title", { name: deleteTarget?.name ?? "" })}>
@@ -281,17 +237,7 @@
 </Dialog>
 
 <style>
-  .add { position: relative; }
-  .menu { position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 5; min-width: 260px; margin: 0; padding: var(--space-1); list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-  .menu[hidden] { display: none; }
-  .menu button { display: block; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; }
-  .menu button:hover { background: var(--surface-2); }
-  .profiles { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-  .badges { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-  .badge { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); font-size: var(--text-sm); }
-  .badge.success { background: var(--success-bg); border-color: var(--success-bg); }
-  .badge.warning { background: var(--warning-bg); border-color: var(--warning-bg); }
-  .details { display: flex; flex-direction: column; gap: var(--space-1); }
-  .url { overflow-wrap: anywhere; }
+  .service { gap: var(--space-4); }
+  /* Runs each time a form stops being hidden, not when a save restarts it. */
+  .service > [data-shown] { animation: rise-in var(--motion) var(--ease-out); }
 </style>

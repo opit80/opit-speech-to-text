@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::prompts::effective_style;
 use super::response::{TranscriptFrame, editing_limit, strip_transcript_answer};
-use super::{CleanupConfig, CleanupError, CleanupPrompt, guard, strip_answer_with_limit, styles};
+use super::{CleanupConfig, CleanupError, CleanupPrompt, catalog, guard, strip_answer_with_limit, styles};
 
 /// Conversation buffers deliberately do not implement Debug.
 #[derive(Clone, Serialize)]
@@ -84,6 +84,8 @@ impl CleanupClient {
             || url.query().is_some()
             || url.fragment().is_some()
             || config.model.trim().is_empty()
+            // An address from the catalogue that still has a part to fill in.
+            || config.base_url.contains('{')
         {
             return Err(CleanupError::Rejected);
         }
@@ -267,7 +269,7 @@ impl CleanupClient {
     ) -> Result<String, CleanupError> {
         let started = tokio::time::Instant::now();
         let deadline = started + Duration::from_secs(u64::from(self.config.timeout_seconds.clamp(1, 3600)));
-        body["max_tokens"] = max_tokens.into();
+        adapt_body(&mut body, &self.config.base_url, &self.config.model, max_tokens);
         stats.max_tokens.store(max_tokens as u32, Ordering::Relaxed);
 
         let send = |client| self.request_with(client, "chat/completions").json(&body).send();
@@ -332,6 +334,20 @@ impl CleanupClient {
     }
 }
 
+/// Reasoning models reject a chosen temperature, and OpenAI also renamed their token limit.
+fn adapt_body(body: &mut serde_json::Value, base_url: &str, model: &str, max_tokens: usize) {
+    let mut limit = "max_tokens";
+    if catalog::fixed_temperature(base_url, model) {
+        if let Some(body) = body.as_object_mut() {
+            body.remove("temperature");
+        }
+        if base_url.trim().starts_with("https://api.openai.com/") {
+            limit = "max_completion_tokens";
+        }
+    }
+    body[limit] = max_tokens.into();
+}
+
 async fn inspect_rejection(mut response: reqwest::Response, request_deadline: tokio::time::Instant) -> CleanupError {
     const LIMIT: usize = 64 * 1024;
     let deadline = request_deadline.min(tokio::time::Instant::now() + Duration::from_millis(500));
@@ -362,6 +378,31 @@ async fn inspect_rejection(mut response: reqwest::Response, request_deadline: to
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requests_fit_reasoning_models_without_changing_the_others() {
+        let body = |url: &str, model: &str| {
+            let mut body = serde_json::json!({"model": model, "temperature": 0});
+            adapt_body(&mut body, url, model, 64);
+            body
+        };
+        let openai = "https://api.openai.com/v1";
+        assert_eq!(
+            body(openai, "gpt-4.1-mini"),
+            serde_json::json!({"model":"gpt-4.1-mini","temperature":0,"max_tokens":64})
+        );
+        assert_eq!(body(openai, "gpt-5-mini"), serde_json::json!({"model":"gpt-5-mini","max_completion_tokens":64}));
+        assert_eq!(body("https://my.example/v1", "gpt-5-mini")["temperature"], 0);
+    }
+
+    #[test]
+    fn an_address_with_an_unfilled_part_is_never_contacted() {
+        let config = CleanupConfig {
+            base_url: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1".into(),
+            ..CleanupConfig::default()
+        };
+        assert_eq!(CleanupClient::new(config, Some("key".into())).err(), Some(CleanupError::Rejected));
+    }
 
     #[test]
     fn cleanup_404_reports_an_unavailable_model() {

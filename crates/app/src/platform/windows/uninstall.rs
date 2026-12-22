@@ -14,7 +14,7 @@ use crate::startup::Paths;
 /// Command-line flag the uninstaller passes. `run()` in lib.rs handles it before anything starts.
 pub const DELETE_CREDENTIALS_FLAG: &str = "--delete-credentials";
 
-/// Speech and cleanup preset refs, plus saved profile and cleanup `api_key_ref` values.
+/// Speech, cleanup preset and catalogue refs, plus saved profile and cleanup `api_key_ref` values.
 /// The file is read as plain JSON (no schema, no migration), so a damaged or newer config
 /// still gives up its refs.
 pub fn credential_refs(config_json: Option<&str>) -> Vec<String> {
@@ -24,6 +24,7 @@ pub fn credential_refs(config_json: Option<&str>) -> Vec<String> {
         .collect();
     refs.insert("ask".into());
     refs.extend(opit_core::cleanup::presets().into_iter().filter_map(|p| p.config.api_key_ref));
+    refs.extend(opit_core::cleanup::catalog().iter().filter_map(|service| service.api_key_ref.clone()));
     let config = config_json.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
     let profiles = config.as_ref().and_then(|c| c.get("profiles")).and_then(|p| p.as_array());
     for profile in profiles.into_iter().flatten() {
@@ -122,8 +123,10 @@ mod tests {
         .into_iter()
         .chain(extra.iter().copied())
         .map(str::to_string)
+        .chain(opit_core::cleanup::catalog().iter().filter_map(|service| service.api_key_ref.clone()))
         .collect();
         refs.sort();
+        refs.dedup();
         refs
     }
 

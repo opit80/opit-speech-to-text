@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { reveal } from "../utils/motion";
   import InfoTip from "./InfoTip.svelte";
 
   interface Props {
@@ -19,7 +20,7 @@
 <div class="field">
   <InfoTip text={info} id={`${id}-info`}><label for={id}>{label}</label></InfoTip>
   {@render children(id, describedBy)}
-  {#if error}<p id={`${id}-error`} class="error" role="alert">{error}</p>{/if}
+  {#if error}<p id={`${id}-error`} class="error" role="alert" transition:reveal>{error}</p>{/if}
 </div>
 
 <style>

@@ -1,39 +1,50 @@
-<script lang="ts">
-  interface Props {
-    name: "mic" | "stop" | "x" | "retry" | "copy" | "trash" | "play" | "pause" | "search" | "home" | "history" | "files" | "rules" | "profiles" | "settings" | "usage" | "check" | "warning" | "plus" | "key" | "wand" | "pencil" | "info" | "up" | "down";
-    size?: number;
-  }
-  let { name, size = 16 }: Props = $props();
-  const paths: Record<Props["name"], string> = {
-    files: "M5 3h9l5 5v13H5ZM14 3v6h5M8 13h8M8 17h8",
-    usage: "M4 3v17h17M8 16v-5M13 16V6M18 16V9",
-    mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8",
-    stop: "M5 5h14v14H5Z",
-    x: "m6 6 12 12M6 18 18 6",
-    retry: "M3 10a9 9 0 1 1 1 7M3 4v6h6",
-    copy: "M9 9h12v12H9ZM5 15H3V3h12v2",
-    trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
-    play: "m7 4 14 8-14 8Z",
-    pause: "M6 4h4v16H6ZM14 4h4v16h-4Z",
-    search: "M19 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 7 5 5",
-    home: "m3 10 9-7 9 7M5 9v12h14V9M9 21v-7h6v7",
-    history: "M3 10a9 9 0 1 1 1 7M3 4v6h6M12 7v5l3 2",
-    rules: "M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1",
-    profiles: "M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM5 21v-3a7 7 0 0 1 14 0v3M19 4a3 3 0 0 1 0 6M21 14a5 5 0 0 1 2 4v3",
-    settings: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6",
-    check: "m4 12 5 5L20 6",
-    warning: "m12 3 10 18H2ZM12 9v5M12 17v1",
-    plus: "M12 4v16M4 12h16",
-    key: "M11 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-1 3 10 10M16 17l3-3M19 20l3-3",
-    wand: "m4 20 13-13 3 3L7 23ZM14 10l3 3M5 3v6M2 6h6M19 1v4M17 3h4",
-    pencil: "M4 20h4L19 9l-4-4L4 16ZM13 7l4 4",
-    info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v6M12 7.5v.01",
-    up: "m6 15 6-6 6 6",
-    down: "m6 9 6 6 6-6",
+<script module lang="ts">
+  // One set: 24 px grid, round joins, the same stroke everywhere. Drawn for this app.
+  const paths = {
+    logo: "M4 10.5v3M8 7.5v9M12 9.5v5M15.5 4.5c1.7 0 2.5.7 2.5 2v11c0 1.3-.8 2-2.5 2M20.5 4.5c-1.7 0-2.5.7-2.5 2M18 17.5c0 1.3.8 2 2.5 2",
+    mic: "M12 3a3 3 0 0 0-3 3v5.5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3",
+    stop: "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z",
+    play: "M8 5.8v12.4a1 1 0 0 0 1.5.86l10.2-6.2a1 1 0 0 0 0-1.72L9.5 4.94A1 1 0 0 0 8 5.8Z",
+    x: "m7 7 10 10M17 7 7 17",
+    retry: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15",
+    copy: "M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
+    trash: "M4.5 6.5h15M9 6.5V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v1.5M6.5 6.5l.8 11.6a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-11.6M10 10.5V16M14 10.5V16",
+    search: "M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15.7 15.7 20 20",
+    files: "M13.5 3.5h-6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-10ZM13.5 3.5v3a2 2 0 0 0 2 2h3M9.3 13.5v2.5M12 12v5.5M14.7 13.5v2.5",
+    book: "M12 6.5c-1.5-1.5-4-2-7.5-2a1 1 0 0 0-1 1V17a1 1 0 0 0 1 1c3.5 0 6 .5 7.5 2 1.5-1.5 4-2 7.5-2a1 1 0 0 0 1-1V5.5a1 1 0 0 0-1-1c-3.5 0-6 .5-7.5 2ZM12 6.5V20",
+    settings: "M10.03 5.39L10.48 3.13L13.52 3.13L13.97 5.39L15.28 5.93L17.2 4.65L19.35 6.8L18.07 8.72L18.61 10.03L20.87 10.48L20.87 13.52L18.61 13.97L18.07 15.28L19.35 17.2L17.2 19.35L15.28 18.07L13.97 18.61L13.52 20.87L10.48 20.87L10.03 18.61L8.72 18.07L6.8 19.35L4.65 17.2L5.93 15.28L5.39 13.97L3.13 13.52L3.13 10.48L5.39 10.03L5.93 8.72L4.65 6.8L6.8 4.65L8.72 5.93ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+    sliders: "M17.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM11.5 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM4 8h8.5M17.5 8H20M4 16h2.5M11.5 16H20",
+    history: "M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9M12 8v4.2l2.8 1.6",
+    usage: "M5.5 19.5V13M12 19.5v-15M18.5 19.5V9.5",
+    window: "M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2ZM3.5 9h17",
+    chat: "M5.5 4.5h13a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H12L7.5 20v-3.5h-2a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z",
+    check: "m5 12.5 4.5 4.5L19 7.5",
+    warning: "M10.7 4.8 3.2 17.7A1.5 1.5 0 0 0 4.5 20h15a1.5 1.5 0 0 0 1.3-2.3L13.3 4.8a1.5 1.5 0 0 0-2.6 0ZM12 9.5v4M12 16.7v.01",
+    plus: "M12 5.5v13M5.5 12h13",
+    key: "M12 15.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM10.83 12.67 19.5 4M16 7.5l2.8 2.8M13 10.5l2 2",
+    wand: "M11 4c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7ZM18.5 16v4M16.5 18h4M18.5 3.5v3M17 5h3",
+    pencil: "m4.5 19.5.9-4L15.9 5a2 2 0 0 1 2.8 0l.3.3a2 2 0 0 1 0 2.8L8.5 18.6ZM14 7l3 3",
+    info: "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0ZM12 11.2V16M12 8v.01",
+    up: "m7 14.5 5-5 5 5",
+    down: "m7 9.5 5 5 5-5",
+    left: "m14.5 7-5 5 5 5",
+    right: "m9.5 7 5 5-5 5",
+    keyboard: "M5 6.5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM7 10.3v.01M10.3 10.3v.01M13.7 10.3v.01M17 10.3v.01M8.5 14h7",
+    insert: "M9 4c1.8 0 3 .8 3 2.2v11.6C12 19.2 10.8 20 9 20M15 4c-1.8 0-3 .8-3 2.2M12 17.8c0 1.4 1.2 2.2 3 2.2M8 8.5H5.5a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2H8M16 8.5h2.5a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H16",
   };
+  export type IconName = keyof typeof paths;
+  const solid: IconName[] = ["stop", "play"];
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<script lang="ts">
+  interface Props {
+    name: IconName;
+    size?: number;
+  }
+  let { name, size = 18 }: Props = $props();
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" stroke="currentColor" fill={solid.includes(name) ? "currentColor" : "none"} stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d={paths[name]} />
 </svg>
 

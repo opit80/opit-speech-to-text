@@ -1,8 +1,18 @@
 use serde::{Deserialize, Serialize};
 
-use super::{CleanupStyle, styles};
+use super::{CleanupStyle, catalog, styles};
 
 pub const KEY_REF: &str = "cleanup";
+
+/// The connection of a service that was used before; switching back to it restores its model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupConnection {
+    pub base_url: String,
+    pub model: String,
+    pub api_key_ref: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -17,6 +27,8 @@ pub struct CleanupConfig {
     #[serde(default = "legacy_timeout_seconds")]
     pub timeout_seconds: u32,
     pub reasoning_effort: Option<String>,
+    /// Newest first; written by the UI when the service changes.
+    pub recent: Vec<CleanupConnection>,
 }
 
 impl Default for CleanupConfig {
@@ -31,6 +43,7 @@ impl Default for CleanupConfig {
             active_style_id: "clean".into(),
             timeout_seconds: 8,
             reasoning_effort: None,
+            recent: Vec::new(),
         }
     }
 }
@@ -97,8 +110,7 @@ pub fn presets() -> Vec<CleanupPreset> {
             model: model.into(),
             api_key_ref: match id {
                 "local" => None,
-                "baseten" => Some(KEY_REF.into()),
-                _ => Some(format!("cleanup-{id}")),
+                _ => Some(catalog::key_ref(id)),
             },
             ..CleanupConfig::default()
         },

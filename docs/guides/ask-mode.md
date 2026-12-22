@@ -5,7 +5,8 @@ and pastes its answer at the cursor or leaves it on the clipboard.
 
 ## Setup
 
-Expand **Settings → Advanced → Ask**. Select one agent:
+Assign the **Ask an agent** shortcut in **Settings → Shortcuts**, then open **Settings → Ask an agent**.
+Select one agent:
 
 - **OpenAI-compatible chat:** set the chat endpoint and model. Save an API key if your service
   requires one. The Ask key uses its own `ask` reference in Windows Credential Manager and is

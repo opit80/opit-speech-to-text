@@ -119,7 +119,7 @@
 {#if app.config}
   <HotkeyInput keys={app.config.hotkey.keys} target="dictation" onchange={setKeys} />
   <Select label={t("settings.mode")} options={modeOptions} disabled={modeBusy}
-    info={linux ? t("settings.mode_toggle_hint_linux") : app.config.hotkey.mode === "toggle" ? t("settings.mode_toggle_hint") : undefined}
+    info={linux ? t("settings.mode_toggle_hint_linux") : undefined}
     bind:value={selectedMode, (value) => void setMode(value)} />
   {#if modeError}<Banner tone="error">{modeError}</Banner>{/if}
 {/if}

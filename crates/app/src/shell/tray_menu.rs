@@ -90,7 +90,7 @@ mod tests {
     fn menu_matches_the_brief() {
         let items = build(&AppConfig::default(), Lang::Tr, true, &DictationStatus::default());
         let TrayItem::Submenu { label, items: profiles } = &items[1] else { panic!("{items:?}") };
-        assert_eq!(label, "Profil");
+        assert_eq!(label, "Yazıya dökme hizmeti");
         assert_eq!(profiles.len(), 2);
         assert_eq!(profiles[0], TrayItem::Check { id: "profile:groq".into(), label: "Groq".into(), checked: true });
         assert_eq!(items[0], TrayItem::Action { id: "open".into(), label: "Aç".into(), enabled: true });

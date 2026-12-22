@@ -16,6 +16,8 @@ pub const DATA_DIR_ENV: &str = "OPIT_DATA_DIR";
 pub struct Paths {
     pub root: PathBuf,
     pub config: PathBuf,
+    /// Size and place of the main window.
+    pub window: PathBuf,
     pub user_rules: PathBuf,
     pub history_db: PathBuf,
     pub audio: PathBuf,
@@ -27,6 +29,7 @@ impl Paths {
     pub fn under(root: PathBuf) -> Self {
         Self {
             config: root.join("config.json"),
+            window: root.join("window.json"),
             user_rules: root.join("rules").join("user.yaml"),
             history_db: root.join("history.db"),
             audio: root.join("audio"),

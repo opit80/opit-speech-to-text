@@ -1,7 +1,7 @@
 // Typed wrappers for every Rust command. Argument names are camelCase (Tauri maps them).
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AskConfig, AgentStatus, CleanupConfig, CleanupPreset, CleanupTestResult, AppConfig, AppInfo, PlatformCapabilities, PendingResults, ShortcutTest, BuiltPrompt, CorrectionDraft, Dictation, DictationStatus, HotkeyState,
+  AskConfig, AgentStatus, CleanupConfig, CatalogService, CleanupPreset, CleanupTestResult, AppConfig, AppInfo, PlatformCapabilities, PendingResults, ShortcutTest, BuiltPrompt, CorrectionDraft, Dictation, DictationStatus, HotkeyState,
   Profile, RulePack, RulesPreview, RuleWarning, StartupNotice, UpdateState, UsageStats,
   FileOptions, FileState, FileOutputFormat, HotkeyTarget, LocalState, RunningApp, StyleDefaults, TranslateLanguage,
   CancelAction, HistoryUpdate, KeyOwner, LearningItem, TermChange, LinuxShortcutState,
@@ -55,6 +55,7 @@ export const api = {
   testConnection: (profile: Profile, apiKey: string | null) =>
     invoke<void>("test_connection", { profile, apiKey }),
   cleanupPresets: () => invoke<CleanupPreset[]>("cleanup_presets"),
+  cleanupCatalog: () => invoke<CatalogService[]>("cleanup_catalog"),
   cleanupStyleDefaults: () => invoke<StyleDefaults[]>("cleanup_style_defaults"),
   /** Use `setActiveStyle` in app.svelte.ts, which serializes it with config saves. */
   setActiveStyle: (id: string) => invoke<AppConfig>("set_active_style", { id }),

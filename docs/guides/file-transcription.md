@@ -1,6 +1,6 @@
 # File transcription in Opit Speech to Text
 
-Open **Files** (`#/files`), choose an audio or video file, review the active profile and
+Open **Files** (`#/files`), choose an audio or video file, review the active service and
 options, then choose **Transcribe file**. Dictation remains available during the job.
 Only one file job runs at a time. Closing the window does not cancel it; reopen Files
 to recover its progress or result. Cancel stops requests and retry waits; an active

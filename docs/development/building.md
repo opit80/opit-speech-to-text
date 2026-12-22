@@ -80,7 +80,7 @@ Socket-binding tests need an unrestricted runner. This gate does not replace the
   one (`%APPDATA%\opit-speech-to-text` on Windows, `~/.config/opit-speech-to-text` on Linux). An
   empty folder starts like a fresh install, wizard included. This isolates app files only: the
   credential store, autostart and the clipboard are still system resources.
-- **Storing a key by hand.** The Profiles page and the wizard store API keys, but you can also store
+- **Storing a key by hand.** The Services and API keys page and the wizard store API keys, but you can also store
   one yourself. Both commands prompt for the key, so it does not land in your shell history. `groq`
   is the profile's `api_key_ref`.
   - Windows (Credential Manager):
@@ -92,5 +92,5 @@ Socket-binding tests need an unrestricted runner. This gate does not replace the
     secret-tool store --label='Opit Speech to Text' service opit-speech-to-text key_ref groq
     ```
 - Debug builds never register autostart, so the start-at-login switch is disabled there.
-- Debug builds never check for updates and cannot install one; Settings → Updates and about says so.
+- Debug builds never check for updates and cannot install one; Settings → General says so.
   On Linux, only a release AppImage updates itself.

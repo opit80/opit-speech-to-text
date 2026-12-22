@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tracing::warn;
 
 use crate::app_core::HotkeyState;
-use crate::controller::{DictationStatus, UiEvents};
+use crate::controller::{DictationStatus, RecordingProgress, UiEvents};
 use crate::{tray, window};
 
 /// Payload: null. Reload the Linux recovery snapshot; never broadcast transcript text.
@@ -13,6 +13,8 @@ use crate::{tray, window};
 pub const PENDING_RESULTS_CHANGED: &str = "pending-results-changed";
 /// Payload: `DictationStatus`.
 pub const STATUS: &str = "dictation-status";
+/// Payload: `RecordingProgress`, about 20 times a second while recording.
+pub const RECORDING_PROGRESS: &str = "recording-progress";
 /// Payload: the new history row id (`number`).
 pub const HISTORY_ADDED: &str = "history-added";
 /// Payload: edited history row id (`number`). No transcript content.
@@ -62,6 +64,13 @@ impl UiEvents for TauriEvents {
     fn status_changed(&self, status: &DictationStatus) {
         emit(&self.app, STATUS, status);
         tray::refresh(&self.app);
+    }
+
+    fn recording_progress(&self, progress: RecordingProgress) {
+        // Usually no window is open while dictating.
+        if self.app.get_webview_window(window::MAIN_WINDOW).is_some() {
+            emit(&self.app, RECORDING_PROGRESS, progress);
+        }
     }
 
     #[cfg(target_os = "linux")]

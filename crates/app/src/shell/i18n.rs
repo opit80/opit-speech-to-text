@@ -161,11 +161,11 @@ impl Lang {
     }
 
     pub fn listening(self) -> &'static str {
-        self.pick("Listening", "Dinleniyor")
+        self.pick("Listening", "Dinliyor")
     }
 
     pub fn listening_default_mic(self) -> &'static str {
-        self.pick("Listening (default microphone)", "Dinleniyor (varsayılan mikrofon)")
+        self.pick("Listening (default microphone)", "Dinliyor (varsayılan mikrofon)")
     }
 
     pub fn cleaning(self) -> &'static str {
@@ -196,7 +196,7 @@ impl Lang {
     }
 
     pub fn transcribing(self) -> &'static str {
-        self.pick("Transcribing…", "Çevriliyor…")
+        self.pick("Transcribing…", "Yazıya dökülüyor…")
     }
 
     pub fn retry_wait(self, progress: opit_core::provider::retry::RetryWait) -> String {
@@ -222,7 +222,7 @@ impl Lang {
     }
 
     pub fn clipboard_only(self) -> &'static str {
-        self.pick("In clipboard — press Ctrl+V to paste", "Panoda — Ctrl+V ile yapıştır")
+        self.pick("In clipboard — press Ctrl+V to paste", "Panoda — Ctrl+V ile yapıştırın")
     }
 
     /// The clipboard could not be written, so nothing was pasted.
@@ -268,7 +268,7 @@ impl Lang {
     }
 
     pub fn user_rules_broken(self) -> &'static str {
-        self.pick("Personal rules could not be read", "Kişisel kurallar okunamadı")
+        self.pick("The dictionary could not be read", "Sözlük okunamadı")
     }
 
     pub fn update_installing(self) -> &'static str {
@@ -276,29 +276,29 @@ impl Lang {
     }
 
     pub fn hotkey_failed(self) -> &'static str {
-        self.pick("Shortcut unavailable — use the tray icon", "Kısayol kurulamadı — tray simgesini kullan")
+        self.pick("Shortcut unavailable — use the tray icon", "Kısayol kurulamadı — sistem tepsisini kullanın")
     }
 
     pub fn error(self, kind: ErrorKind) -> &'static str {
         use ErrorKind::*;
         match kind {
-            MissingKey => self.pick("No API key for this profile", "Bu profil için API anahtarı yok"),
+            MissingKey => self.pick("No API key for this service", "Bu hizmet için API anahtarı yok"),
             InvalidKey => self.pick("API key is invalid", "API anahtarı geçersiz"),
             PaymentRequired => self.pick(
-                "The provider account has a billing or credit problem",
-                "Sağlayıcı hesabında bakiye veya ödeme sorunu var",
+                "The service account has a billing or credit problem",
+                "Hizmet hesabında bakiye veya ödeme sorunu var",
             ),
             ModelNotFound => self.pick(
                 "Model not found or unavailable. Choose another model",
                 "Model bulunamadı veya kullanılamıyor. Başka bir model seçin",
             ),
-            TooLarge => self.pick("Recording exceeds the provider limit", "Kayıt sağlayıcı sınırını aşıyor"),
-            RateLimited => self.pick("Provider is rate limiting", "Sağlayıcı istek sınırına takıldı"),
-            Server => self.pick("Provider server error", "Sağlayıcı sunucu hatası"),
+            TooLarge => self.pick("Recording exceeds the service's limit", "Kayıt hizmetin sınırını aşıyor"),
+            RateLimited => self.pick("The service's request limit was reached", "Hizmetin istek sınırına ulaşıldı"),
+            Server => self.pick("The service had a server error", "Hizmetin sunucusunda hata oluştu"),
             Network => self.pick("Network error", "Ağ hatası"),
             Timeout => self.pick("Request timed out", "İstek zaman aşımına uğradı"),
-            BadResponse => self.pick("Provider sent an unreadable answer", "Sağlayıcı okunamayan yanıt verdi"),
-            Rejected => self.pick("Provider rejected the request", "Sağlayıcı isteği reddetti"),
+            BadResponse => self.pick("The service sent an unreadable answer", "Hizmet okunamayan bir yanıt verdi"),
+            Rejected => self.pick("The service rejected the request", "Hizmet isteği reddetti"),
             AskDirectory => self.pick(
                 "The Ask working directory is unavailable. Choose an existing folder in Settings.",
                 "Sorma çalışma dizinine erişilemiyor. Ayarlar'dan mevcut bir klasör seçin.",
@@ -324,7 +324,7 @@ impl Lang {
     }
 
     pub fn tray_profile(self) -> &'static str {
-        self.pick("Profile", "Profil")
+        self.pick("Transcription service", "Yazıya dökme hizmeti")
     }
 
     pub fn tray_style(self) -> &'static str {

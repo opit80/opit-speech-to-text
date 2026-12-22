@@ -8,22 +8,29 @@ use opit_core::config::OverlayPosition;
 
 pub(crate) const SAMPLE_MS: u32 = 100;
 pub(crate) const WAVE_BARS: usize = 25; // 2.5 seconds at 10 samples per second.
+#[cfg_attr(windows, allow(dead_code))] // The Windows panel is opaque.
 pub(crate) const ALPHA: u8 = 235;
 
-/// Logical (96-dpi) layout constants.
+/// Logical (96-dpi) layout constants. Windows sizes its panel to the content, up to `WIDTH`.
 pub(crate) const WIDTH: i32 = 420;
 pub(crate) const HEIGHT: i32 = 88;
 pub(crate) const HEIGHT_WITH_BUTTON: i32 = 104;
 pub(crate) const MARGIN: i32 = 24;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const PAD: i32 = 16;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const CORNER: i32 = 16;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const DOT: i32 = 10;
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const ROW: i32 = 22;
 
 pub(crate) type Rgb = (u8, u8, u8);
-pub(crate) const BG: Rgb = (30, 31, 36);
-pub(crate) const FG: Rgb = (236, 236, 240);
-pub(crate) const TRACK: Rgb = (62, 63, 72);
+// The same colours as the app window (ui/src/app.css).
+pub(crate) const BG: Rgb = (43, 43, 43);
+pub(crate) const FG: Rgb = (243, 243, 243);
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) const TRACK: Rgb = (110, 110, 110);
 
 /// Native backends supply light-mode preference and optional system high-contrast colours.
 #[derive(Clone, Copy)]
@@ -40,7 +47,7 @@ impl Palette {
             return Self { bg, fg, high_contrast: true, light: false };
         }
         Self {
-            bg: if light { (243, 243, 243) } else { BG },
+            bg: if light { (255, 255, 255) } else { BG },
             fg: if light { (27, 27, 27) } else { FG },
             high_contrast: false,
             light,
@@ -55,10 +62,9 @@ impl Palette {
             return tone_color(tone);
         }
         match tone {
-            Tone::Neutral => (0, 99, 177),
-            Tone::Busy => (102, 61, 170),
+            Tone::Neutral | Tone::Busy => (0, 99, 177),
             Tone::Success => (15, 123, 15),
-            Tone::Warning => (140, 80, 0),
+            Tone::Warning => (157, 93, 0),
             Tone::Error => (196, 43, 28),
         }
     }
@@ -66,17 +72,76 @@ impl Palette {
 
 pub(crate) fn tone_color(tone: Tone) -> Rgb {
     match tone {
-        Tone::Neutral => (138, 180, 248),
-        Tone::Busy => (178, 146, 255),
-        Tone::Success => (80, 200, 120),
-        Tone::Warning => (245, 182, 66),
-        Tone::Error => (242, 95, 92),
+        Tone::Neutral | Tone::Busy => (76, 194, 255),
+        Tone::Success => (108, 203, 95),
+        Tone::Warning => (252, 225, 0),
+        Tone::Error => (255, 153, 164),
     }
 }
 
 /// The clock advances only during active capture, including between view updates.
 pub(crate) fn recording_elapsed(timing: &RecordingTiming, now: Instant) -> Duration {
     timing.elapsed + if timing.paused { Duration::ZERO } else { now.saturating_duration_since(timing.updated_at) }
+}
+
+const FADE_IN: Duration = Duration::from_millis(220);
+const FADE_OUT: Duration = Duration::from_millis(160);
+/// How far (96-dpi px) the panel travels from its screen edge while it appears.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const SLIDE: i32 = 20;
+
+/// How present the panel is, 0 (gone) to 1 (fully shown), while it appears or disappears. A new
+/// direction continues from the current value, so quick key presses never make the panel jump.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct Fade {
+    from: f32,
+    to: f32,
+    since: Instant,
+    length: Duration,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Fade {
+    pub fn hidden(now: Instant) -> Self {
+        Self { from: 0.0, to: 0.0, since: now, length: Duration::ZERO }
+    }
+
+    /// Heads for shown or hidden; without `animate` it is there at once. Repeating the current
+    /// direction changes nothing.
+    pub fn head(&mut self, shown: bool, animate: bool, now: Instant) {
+        let to = if shown { 1.0 } else { 0.0 };
+        if self.to == to && animate {
+            return;
+        }
+        let from = self.value(now);
+        let full = if shown { FADE_IN } else { FADE_OUT };
+        let length = if animate { full.mul_f32((to - from).abs()) } else { Duration::ZERO };
+        *self = Self { from, to, since: now, length };
+    }
+
+    pub fn value(&self, now: Instant) -> f32 {
+        if self.done(now) {
+            return self.to;
+        }
+        let left = 1.0 - now.saturating_duration_since(self.since).as_secs_f32() / self.length.as_secs_f32();
+        self.from + (self.to - self.from) * (1.0 - left.powi(3))
+    }
+
+    pub fn done(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) >= self.length
+    }
+}
+
+/// Offset of a partly shown panel: towards the screen edge it belongs to.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn slide_offset(position: OverlayPosition, distance: i32, shown: f32) -> (i32, i32) {
+    let away = (distance as f32 * (1.0 - shown)).round() as i32;
+    match position {
+        OverlayPosition::RightCenter => (away, 0),
+        OverlayPosition::LeftCenter => (-away, 0),
+        OverlayPosition::TopCenter => (0, -away),
+        OverlayPosition::BottomCenter => (0, away),
+    }
 }
 
 #[derive(Default)]
@@ -119,12 +184,30 @@ pub(crate) fn format_elapsed(elapsed: Duration) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn bar_height(level: f32, max: i32) -> i32 {
     if max <= 0 {
         return 0;
     }
     let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
     ((max as f32 * level).round() as i32).clamp(1, max)
+}
+
+/// Fits one line using actual font metrics; a longer value ends in "…".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn fit_line(value: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
+    if measure(value) <= width {
+        return value.to_owned();
+    }
+    let mut head = value;
+    while let Some((index, _)) = head.char_indices().next_back() {
+        head = &head[..index];
+        let candidate = format!("{}…", head.trim_end());
+        if measure(&candidate) <= width {
+            return candidate;
+        }
+    }
+    String::new()
 }
 
 /// Fits at most two lines using actual font metrics, never cutting a word or UTF-16 unit.
@@ -155,7 +238,44 @@ pub(crate) fn fit_status(value: &str, width: i32, measure: impl Fn(&str) -> i32)
     lines.join("\n")
 }
 
-/// Keep the most recent words visible using actual font metrics, including long tokens.
+/// Fits the beginning of a longer text into at most `max_lines`; what does not fit ends in "…".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn fit_text(value: &str, width: i32, max_lines: usize, measure: impl Fn(&str) -> i32) -> Vec<String> {
+    // More than any panel holds, so a huge text is not measured to its end.
+    let value: String = value.chars().take(1_000).collect();
+    let mut lines: Vec<String> = Vec::new();
+    for word in value.split_whitespace() {
+        let candidate = lines.last().map(|last| format!("{last} {word}"));
+        match candidate {
+            Some(candidate) if measure(&candidate) <= width => *lines.last_mut().unwrap() = candidate,
+            Some(candidate) if lines.len() >= max_lines => {
+                *lines.last_mut().unwrap() = fit_line(&candidate, width, &measure);
+                break;
+            }
+            _ => lines.push(fit_line(word, width, &measure)),
+        }
+    }
+    lines
+}
+
+/// Byte ranges of the whole-word occurrences of `words` in a line, in no particular order.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn word_ranges(line: &str, words: &[String]) -> Vec<std::ops::Range<usize>> {
+    let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '…');
+    let mut ranges = Vec::new();
+    for word in words.iter().filter(|word| !word.is_empty()) {
+        for (start, _) in line.match_indices(word.as_str()) {
+            let end = start + word.len();
+            if !joins(line[..start].chars().next_back()) && !joins(line[end..].chars().next()) {
+                ranges.push(start..end);
+            }
+        }
+    }
+    ranges
+}
+
+/// Keep the most recent words visible using actual font metrics. Whole words are dropped first; only
+/// a last word that does not fit on its own is cut.
 pub(crate) fn fit_live(value: &str, width: i32, measure: impl Fn(&str) -> i32) -> String {
     let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut tail = normalized.as_str();
@@ -166,7 +286,10 @@ pub(crate) fn fit_live(value: &str, width: i32, measure: impl Fn(&str) -> i32) -
         if fitted.replace('\n', " ") == candidate {
             return fitted;
         }
-        tail = &tail[tail.chars().next().unwrap().len_utf8()..];
+        tail = match tail.split_once(' ') {
+            Some((_, rest)) => rest,
+            None => &tail[tail.chars().next().unwrap().len_utf8()..],
+        };
         shortened = true;
     }
     String::new()
@@ -204,7 +327,18 @@ pub fn overlay_height(has_button: bool, dpi: u32) -> i32 {
 /// `WIDTH` logical px wide, `height_px` tall, `MARGIN` logical px from the chosen edge, and
 /// is shrunk/clamped so it never leaves the work area.
 pub fn overlay_rect(work: RectI, position: OverlayPosition, dpi: u32, height_px: i32) -> RectI {
-    let w = scale(WIDTH, dpi).min(work.width()).max(0);
+    overlay_rect_sized(work, position, dpi, scale(WIDTH, dpi), height_px)
+}
+
+/// `overlay_rect` for a panel of any width (physical px).
+pub(crate) fn overlay_rect_sized(
+    work: RectI,
+    position: OverlayPosition,
+    dpi: u32,
+    width_px: i32,
+    height_px: i32,
+) -> RectI {
+    let w = width_px.min(work.width()).max(0);
     let h = height_px.min(work.height()).max(0);
     let margin = scale(MARGIN, dpi);
     let center_x = work.left + (work.width() - w) / 2;
@@ -224,6 +358,46 @@ pub fn overlay_rect(work: RectI, position: OverlayPosition, dpi: u32, height_px:
 mod tests {
     use super::*;
     const WORK: RectI = RectI { left: 0, top: 0, right: 1920, bottom: 1040 };
+
+    #[test]
+    fn fade_reaches_its_end_and_turns_around_without_a_jump() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut fade = Fade::hidden(start);
+        assert!(fade.done(start) && fade.value(start) == 0.0);
+
+        fade.head(true, true, start);
+        let half = fade.value(at(60));
+        assert!(half > 0.0 && half < 1.0 && fade.value(at(120)) > half && !fade.done(at(60)));
+        // Asking again for the same direction does not restart it.
+        fade.head(true, true, at(60));
+        assert_eq!(fade.value(at(60)), half);
+
+        fade.head(false, true, at(60));
+        assert!((fade.value(at(60)) - half).abs() < 0.001);
+        assert!(fade.value(at(100)) < half);
+        assert!(fade.done(at(60 + 160)) && fade.value(at(60 + 160)) == 0.0);
+    }
+
+    #[test]
+    fn fade_without_animation_is_immediate() {
+        let now = Instant::now();
+        let mut fade = Fade::hidden(now);
+        fade.head(true, false, now);
+        assert!(fade.done(now) && fade.value(now) == 1.0);
+        fade.head(false, false, now);
+        assert!(fade.done(now) && fade.value(now) == 0.0);
+    }
+
+    #[test]
+    fn panel_slides_from_the_edge_it_belongs_to() {
+        assert_eq!(slide_offset(OverlayPosition::RightCenter, 20, 0.0), (20, 0));
+        assert_eq!(slide_offset(OverlayPosition::LeftCenter, 20, 0.5), (-10, 0));
+        assert_eq!(slide_offset(OverlayPosition::TopCenter, 20, 0.0), (0, -20));
+        assert_eq!(slide_offset(OverlayPosition::BottomCenter, 20, 1.0), (0, 0));
+        // Never beyond the edge of the screen.
+        const { assert!(SLIDE < MARGIN) };
+    }
 
     #[test]
     fn waveform_scrolls_pauses_and_resets_only_at_session_boundaries() {
@@ -258,20 +432,20 @@ mod tests {
     }
 
     #[test]
-    fn palettes_preserve_windows_colours_and_high_contrast_overrides_every_tone() {
+    fn palettes_match_the_app_and_high_contrast_overrides_every_tone() {
         let dark = Palette::select(false, None);
         let light = Palette::select(true, None);
         let contrast = Palette::select(true, Some(((1, 2, 3), (253, 254, 255))));
         assert_eq!((dark.bg, dark.fg), (BG, FG));
-        assert_eq!((light.bg, light.fg), ((243, 243, 243), (27, 27, 27)));
+        assert_eq!((light.bg, light.fg), ((255, 255, 255), (27, 27, 27)));
         assert!(contrast.high_contrast);
         assert_eq!(contrast.bg, (1, 2, 3));
         for (tone, expected_dark, expected_light) in [
-            (Tone::Neutral, (138, 180, 248), (0, 99, 177)),
-            (Tone::Busy, (178, 146, 255), (102, 61, 170)),
-            (Tone::Success, (80, 200, 120), (15, 123, 15)),
-            (Tone::Warning, (245, 182, 66), (140, 80, 0)),
-            (Tone::Error, (242, 95, 92), (196, 43, 28)),
+            (Tone::Neutral, (76, 194, 255), (0, 99, 177)),
+            (Tone::Busy, (76, 194, 255), (0, 99, 177)),
+            (Tone::Success, (108, 203, 95), (15, 123, 15)),
+            (Tone::Warning, (252, 225, 0), (157, 93, 0)),
+            (Tone::Error, (255, 153, 164), (196, 43, 28)),
         ] {
             assert_eq!(dark.accent(tone), expected_dark);
             assert_eq!(light.accent(tone), expected_light);
@@ -319,7 +493,7 @@ mod tests {
     #[test]
     fn stage_text_wraps_and_ellipsizes_at_whole_words() {
         let measure = |s: &str| s.chars().count() as i32;
-        assert_eq!(fit_status("Çevriliyor…", 20, measure), "Çevriliyor…");
+        assert_eq!(fit_status("Yazıya dökülüyor…", 20, measure), "Yazıya dökülüyor…");
         assert_eq!(
             fit_status("Yeniden deneniyor 120 saniye sonra", 20, measure),
             "Yeniden deneniyor\n120 saniye sonra"
@@ -344,6 +518,41 @@ mod tests {
         assert!(token.ends_with('ğ'));
         assert!(token.chars().count() <= 10);
         assert_eq!(fit_live("ğüş", 20, measure), "ğüş");
+    }
+
+    #[test]
+    fn pasted_text_starts_at_the_beginning_and_marks_a_cut() {
+        let measure = |s: &str| s.chars().count() as i32;
+        assert_eq!(fit_text("bir iki\n üç dört", 8, 4, measure), ["bir iki", "üç dört"]);
+        assert_eq!(fit_text("bir iki üç dört beş altı", 8, 2, measure), ["bir iki", "üç dört…"]);
+        assert_eq!(fit_text("https://ornek.com/uzun bak", 8, 3, measure), ["https:/…", "bak"]);
+        assert!(fit_text("  \n", 8, 3, measure).is_empty());
+        assert_eq!(fit_text(&"ğ".repeat(100_000), 8, 3, measure), ["ğğğğğğğ…"]);
+    }
+
+    #[test]
+    fn marks_cover_whole_words_only() {
+        let line = "otomati, otomatik ve kişaretleme otomati…";
+        let ranges = word_ranges(line, &["otomati".into(), "kişaretleme".into(), String::new()]);
+        assert_eq!(ranges.iter().map(|r| &line[r.clone()]).collect::<Vec<_>>(), ["otomati", "kişaretleme"]);
+        assert_eq!(ranges[0], 0..7);
+    }
+
+    #[test]
+    fn live_text_drops_whole_words_before_cutting_one() {
+        let measure = |s: &str| s.chars().count() as i32;
+        assert_eq!(fit_live("bir iki", 10, measure), "bir iki");
+        assert_eq!(fit_live("toplantıdan önce taslağı gönderelim", 12, measure), "…taslağı\ngönderelim");
+        assert!(fit_live("kısa çokuzunbirkelimeolduğuiçinsığmaz", 6, measure).ends_with("maz"));
+    }
+
+    #[test]
+    fn one_line_is_kept_or_shortened_at_a_character() {
+        let measure = |s: &str| s.chars().count() as i32;
+        assert_eq!(fit_line("Dinliyor", 8, measure), "Dinliyor");
+        assert_eq!(fit_line("Çok uzun bir stil adı", 9, measure), "Çok uzun…");
+        assert_eq!(fit_line("ğğğ", 1, measure), "…");
+        assert_eq!(fit_line("ğğğ", 0, measure), "");
     }
 
     #[test]

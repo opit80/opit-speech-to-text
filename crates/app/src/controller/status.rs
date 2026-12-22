@@ -154,6 +154,16 @@ pub struct DictationStatus {
     pub retry_wait: Option<opit_core::provider::retry::RetryWait>,
 }
 
+/// The running recording as the main window shows it. No audio or text.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct RecordingProgress {
+    /// Microphone level, 0..1 (see [`meter`]).
+    pub level: f32,
+    pub elapsed_ms: u64,
+    /// The recording stops by itself at this length.
+    pub max_ms: u64,
+}
+
 impl Default for DictationStatus {
     fn default() -> Self {
         Self {
@@ -212,8 +222,10 @@ impl<P: Providers> Controller<P> {
         let hide_after = if button.is_some() { ERROR_WITH_BUTTON_HIDE } else { ERROR_HIDE };
         self.show(OverlayView {
             live_text: None,
+            pasted: None,
             tone: Tone::Error,
             text: message.clone(),
+            detail: String::new(),
             level: None,
             recording: None,
             button,
@@ -244,12 +256,23 @@ impl<P: Providers> Controller<P> {
             } else {
                 r.limit.deadline.saturating_duration_since(tokio::time::Instant::now())
             };
-            let label = if r.voice.is_some() {
-                if r.paused { format!("{} · {}", r.label, label) } else { label.to_string() }
-            } else {
-                format!("{} - {}", label, r.settings.lang.style_name(&r.cleanup_style))
+            self.env.events.recording_progress(RecordingProgress {
+                level: if r.paused { 0.0 } else { meter(r.level) },
+                elapsed_ms: max.saturating_sub(remaining).as_millis() as u64,
+                max_ms: max.as_millis() as u64,
+            });
+            // Dictation shows its style below the status; edit and translate show their mode.
+            let detail = match (r.voice.is_some(), r.paused) {
+                (false, _) => r.settings.lang.style_name(&r.cleanup_style),
+                (true, true) => r.label.to_string(),
+                (true, false) => String::new(),
             };
-            let mut view = listening(&r.settings.lang.with_waiting(&label, self.waiting.len()), r.level);
+            let (label, detail) = if detail.is_empty() {
+                (r.settings.lang.with_waiting(label, self.waiting.len()), detail)
+            } else {
+                (label.to_string(), r.settings.lang.with_waiting(&detail, self.waiting.len()))
+            };
+            let mut view = listening(&label, detail, r.level);
             if !r.live_text.is_empty() {
                 view.live_text = Some(r.live_text.clone());
             }
@@ -304,14 +327,26 @@ impl<P: Providers> Controller<P> {
 }
 
 pub(super) fn view(tone: Tone, text: impl Into<String>, hide_after: Option<Duration>) -> OverlayView {
-    OverlayView { live_text: None, tone, text: text.into(), level: None, recording: None, button: None, hide_after }
-}
-
-fn listening(label: &str, rms: f32) -> OverlayView {
     OverlayView {
         live_text: None,
+        pasted: None,
+        tone,
+        text: text.into(),
+        detail: String::new(),
+        level: None,
+        recording: None,
+        button: None,
+        hide_after,
+    }
+}
+
+fn listening(label: &str, detail: String, rms: f32) -> OverlayView {
+    OverlayView {
+        live_text: None,
+        pasted: None,
         tone: Tone::Busy,
         text: label.into(),
+        detail,
         level: Some(meter(rms)),
         recording: None,
         button: None,

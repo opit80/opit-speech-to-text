@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupPreset, cleanupShowsConnection, cleanupValid, withCleanupPreset, withLiveStyles } from "./cleanup";
-import type { CleanupConfig } from "../../lib/bridge/types";
+import { chatEndpointIssue, cleanupEnabledAfterTest, cleanupSaveNeedsTest, sameCleanupConnection, cleanupService, cleanupServices, cleanupShowsConnection, cleanupValid, readyServices, recentConnection, withCleanupService, withLiveStyles } from "./cleanup";
+import type { CatalogService, CleanupConfig } from "../../lib/bridge/types";
 
 const config: CleanupConfig = {
   enabled: false, base_url: "http://127.0.0.1:8080/v1", model: "my-model", api_key_ref: null,
-  prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean",
+  prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean", recent: [],
   styles: [{ id: "clean", name: "Clean", builtin: true, prompt: "", model: null, in_cycle: true, hotkey: [] }],
 };
 describe("cleanup form", () => {
@@ -28,11 +28,6 @@ describe("cleanup form", () => {
       expect(cleanupValid({ ...config, ...change })).toBe(false);
     }
   });
-  it("matches endpoint and model, allowing every field to be edited", () => {
-    const presets = [{ id: "local", name: "Local", key_url: "", config }];
-    expect(cleanupPreset({ ...config, enabled: true }, presets)).toBe("local");
-    expect(cleanupPreset({ ...config, model: "another-model" }, presets)).toBe("custom");
-  });
   it("takes styles from the live config and connection fields from the form", () => {
     const live: CleanupConfig = { ...config, prompt_override: "", active_style_id: "custom-a", styles: [
       ...config.styles, { id: "custom-a", name: "Notes", builtin: false, prompt: "Write notes.", model: "m", in_cycle: false, hotkey: ["F8"] },
@@ -46,24 +41,79 @@ describe("cleanup form", () => {
 
 describe("cleanup connection disclosure", () => {
   const presets = ["baseten", "openai", "local", "custom"].map((id) => ({
-    id, name: id, key_url: "", config: { ...config, model: id, api_key_ref: id === "local" ? null : id },
+    id, name: id, key_url: "", config: {
+      ...config, base_url: id === "local" ? config.base_url : id === "custom" ? "" : `https://${id}.example/v1`,
+      model: id, api_key_ref: id === "local" ? null : id,
+    },
   }));
+  const entry = (id: string, base_url: string, models: string[] = ["a", "b"]): CatalogService => ({
+    id, name: id, base_url, docs_url: `https://${id}.example/docs`, models, api_key_ref: base_url.startsWith("https") ? `cleanup-${id}` : null,
+  });
+  const services = cleanupServices(presets, [
+    entry("openai", "https://openai.example/v1"), entry("plan", "https://shared.example/v1"), entry("pay", "https://shared.example/v1", ["only"]),
+    entry("cloud", "https://cloud.example/{ACCOUNT}/v1"), entry("desktop", "http://127.0.0.1:1234/v1"), entry("other", ""),
+  ]);
+  const connection = (id: string) => ({ ...config, ...services.find((s) => s.id === id)!.connection });
+  it("remembers the model of a service that is left and restores it", () => {
+    const own = { ...connection("baseten"), model: "picked", reasoning_effort: "low" };
+    const openai = withLiveStyles(withCleanupService(own, connection("openai")), own);
+    expect(openai.recent).toEqual([{ base_url: own.base_url, model: "picked", api_key_ref: "baseten", reasoning_effort: "low" }]);
+    const back = withLiveStyles(withCleanupService(openai, recentConnection("baseten", openai, services)!), openai);
+    expect(back).toMatchObject({ model: "picked", reasoning_effort: "low" });
+    expect(back.recent.map((c) => c.api_key_ref)).toEqual(["openai", "baseten"]);
+    // Another model of the same service is not a switch.
+    expect(withLiveStyles({ ...back, model: "other" }, back).recent).toEqual(back.recent);
+    expect(recentConnection("plan", back, services)).toBeUndefined();
+  });
+  it("offers only services that work without further setup", () => {
+    const ids = (live: CleanupConfig, ...keys: string[]) => readyServices(live, services, (ref) => keys.includes(ref)).map((s) => s.id);
+    expect(ids(connection("baseten"))).toEqual(["baseten"]);
+    expect(ids(connection("baseten"), "openai", "cleanup-plan")).toEqual(["baseten", "openai"]);
+    const used = [connection("local"), { ...connection("plan"), model: "a" }].map(({ base_url, model, api_key_ref }) => ({ base_url, model, api_key_ref, reasoning_effort: null }));
+    expect(ids({ ...connection("openai"), recent: used }, "cleanup-plan")).toEqual(["openai", "local", "plan"]);
+    expect(ids({ ...connection("openai"), recent: used })).toEqual(["openai", "local"]);
+  });
+  it("lists presets first and every other service once", () => {
+    expect(services.map((s) => s.id)).toEqual(["baseten", "openai", "local", "custom", "plan", "pay", "cloud", "desktop", "other"]);
+    expect(services.find((s) => s.id === "openai")).toMatchObject({ featured: true, models: ["a", "b"], connection: { model: "openai" } });
+    expect(services.filter((s) => !s.supported).map((s) => s.id)).toEqual(["other"]);
+    // A model is chosen for the user only when there is no choice.
+    expect([connection("plan").model, connection("pay").model]).toEqual(["", "only"]);
+  });
+  it("recognises the service of a connection whatever its model is", () => {
+    for (const id of ["baseten", "openai", "local", "custom", "plan", "pay", "cloud", "desktop"]) {
+      expect(cleanupService({ ...connection(id), model: "another-model" }, services)).toBe(id);
+    }
+    expect(cleanupService({ ...connection("plan"), base_url: "https://shared.example/v1/" }, services)).toBe("plan");
+    expect(cleanupService({ ...config, base_url: "https://unknown.example/v1" }, services)).toBe("custom");
+  });
+  it("needs the blank part of an address to be filled in, and still knows the service afterwards", () => {
+    const blank = { ...connection("cloud"), model: "m" };
+    expect(chatEndpointIssue(blank.base_url)).toBe("invalid");
+    expect(cleanupValid(blank)).toBe(false);
+    const filled = { ...blank, base_url: "https://cloud.example/42/v1" };
+    expect(cleanupValid(filled)).toBe(true);
+    expect(cleanupService(filled, services)).toBe("cloud");
+    expect(cleanupShowsConnection(filled, services)).toBe(true);
+  });
   it("hides unchanged hosted presets and reveals Custom and Local", () => {
     for (const preset of presets) {
-      expect(cleanupShowsConnection(preset.config, presets)).toBe(["local", "custom"].includes(preset.id));
+      expect(cleanupShowsConnection(preset.config, services)).toBe(["local", "custom"].includes(preset.id));
     }
+    expect(["plan", "cloud", "desktop"].map((id) => cleanupShowsConnection(connection(id), services))).toEqual([false, true, true]);
   });
-  it("reveals unknown endpoints/models and mismatched key references, including no key", () => {
+  it("reveals unknown endpoints and mismatched key references, including no key", () => {
     const hosted = presets[0].config;
-    for (const change of [{ base_url: "https://another.example/v1" }, { model: "saved-model" },
+    for (const change of [{ base_url: "https://another.example/v1" },
       { api_key_ref: "saved-key" }, { api_key_ref: null }]) {
-      expect(cleanupShowsConnection({ ...hosted, ...change }, presets)).toBe(true);
+      expect(cleanupShowsConnection({ ...hosted, ...change }, services)).toBe(true);
     }
+    // The model has its own field.
+    expect(cleanupShowsConnection({ ...hosted, model: "saved-model" }, services)).toBe(false);
   });
   it("reveals saved reasoning without exposing the hosted connection", () => {
     const saved = { ...presets[0].config, reasoning_effort: "low", timeout_seconds: 37 };
-    expect(cleanupShowsConnection(saved, presets)).toBe(false);
-    expect(cleanupShowsConnection(saved, presets) || !!saved.reasoning_effort).toBe(true);
+    expect(cleanupShowsConnection(saved, services)).toBe(false);
     expect(withLiveStyles(saved, config)).toMatchObject({ reasoning_effort: "low", timeout_seconds: 37 });
   });
 });
@@ -71,11 +121,13 @@ describe("cleanup connection disclosure", () => {
 
 it("changing service preserves hidden tuning, enablement and all style settings", () => {
   const saved = { ...config, enabled: true, timeout_seconds: 37, reasoning_effort: "low", prompt_override: "saved prompt" };
-  const preset = { ...config, base_url: "https://service.example/v1", model: "preset-model", api_key_ref: "preset-key" };
-  const changed = withCleanupPreset(saved, preset);
+  const preset = { base_url: "https://service.example/v1", model: "preset-model", api_key_ref: "preset-key" };
+  const changed = withCleanupService(saved, preset);
   expect(changed).toEqual({ ...saved, base_url: preset.base_url, model: preset.model, api_key_ref: preset.api_key_ref });
   expect(saved).toMatchObject({ timeout_seconds: 37, reasoning_effort: "low", model: "my-model" });
-  expect(withLiveStyles(changed, saved)).toEqual(changed);
+  expect(withLiveStyles(changed, saved)).toEqual({ ...changed, recent: [{
+    base_url: saved.base_url, model: "my-model", api_key_ref: null, reasoning_effort: "low",
+  }] });
 });
 
 

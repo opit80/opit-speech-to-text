@@ -5,7 +5,7 @@ downloads it needs neither an API key nor an internet connection.
 
 ## Setup
 
-1. In Profiles, add **Local (offline)**. The same option is available in the setup wizard.
+1. In Settings → Services and API keys, choose **Local (offline)**. The same option is available in the setup wizard.
 2. Download the default CPU / OpenBLAS server and one model. Every download is checked
    against an exact byte size and SHA-256 embedded in the app. Unverified downloads are
    deleted. Cancel removes the partial download; a new attempt starts from zero.

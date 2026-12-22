@@ -3,7 +3,9 @@
 The native recording overlay can preview partial speech recognition from ElevenLabs
 Scribe v2 Realtime or Deepgram Nova-3. Preview text never enters the target application.
 The timer and waveform remain visible; the preview keeps up to 120 Unicode characters
-and fits the newest text into two lines using native font metrics.
+and fits the newest text into two lines using native font metrics, dropping whole words first.
+On Windows the text takes the place of the status in the same row, with the style name below the
+timer; during a pause the status is shown instead.
 
 ## UI contract
 
@@ -141,7 +143,7 @@ final text, selection, provider error bodies and keys never enter diagnostics.
   `crates/app/src/controller/tests/live_tests.rs`.
 - Platform integration: `crates/app/src/platform/mod.rs`,
   `crates/app/src/platform/fake.rs`, `crates/app/src/platform/microphone.rs`,
-  `crates/app/src/platform/windows/overlay.rs`.
+  `crates/app/src/platform/windows/overlay.rs`, `crates/app/src/platform/windows/overlay_draw.rs`.
 - Overlay constructor updates: `crates/app/src/app_core/mod.rs`, `crates/app/src/shell/mod.rs`.
 - Contract and acceptance notes: `docs/reference/live-text.md`.
 

@@ -5,7 +5,7 @@ import { isNewerConfig, saveConfigWithRetry } from "./config-save";
 import { onConfigChanged, onPlatformCapabilitiesChanged, onFileProgress, onHotkeyState, onNavigate, onStatus, onUpdateState, type UnlistenFn } from "../bridge/events";
 import { mergeFileWork } from "../../features/files/files";
 import { resolveLang, translate, type MessageKey, type Params } from "../i18n";
-import { parseRoute } from "../navigation/route";
+import { parseLocation } from "../navigation/route";
 import { navigate } from "../navigation/router.svelte";
 import { createSerialQueue } from "../utils/serial";
 import { checkUpdateState, keepInstallError } from "../../features/updates/update";
@@ -127,7 +127,10 @@ export async function initApp(): Promise<() => void> {
         hotkeySeen = true;
         app.hotkey = h;
       }),
-      onNavigate((route) => navigate(parseRoute(`#/${route}`))),
+      onNavigate((name) => {
+        const { route, section } = parseLocation(`#/${name}`);
+        navigate(route, section);
+      }),
       onUpdateState((u) => {
         updateSeen = true;
         setUpdate(u);

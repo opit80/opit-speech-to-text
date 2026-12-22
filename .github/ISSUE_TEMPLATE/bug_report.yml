@@ -49,7 +49,7 @@ body:
     attributes:
       label: App version
       description: Shown in Settings → Updates and about.
-      placeholder: "0.2.0"
+      placeholder: "0.5.0"
     validations:
       required: true
   - type: input

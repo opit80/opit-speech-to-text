@@ -2,6 +2,7 @@
 
 use super::transcription::usable_transcript;
 use super::*;
+use crate::platform::{OverlayView, PastedText};
 
 impl<P: Providers> Controller<P> {
     pub(super) fn finish_transcription(
@@ -146,7 +147,10 @@ impl<P: Providers> Controller<P> {
             PasteOutcome::Pasted => {
                 info!(session, total_ms = elapsed.as_millis() as u64, "pasted");
                 self.play(Sound::Done);
-                self.show(view(Tone::Success, lang.pasted(elapsed.as_secs_f32()), Some(PASTED_HIDE)));
+                self.show(OverlayView {
+                    pasted: Some(pasted_text(&job, &transcript)),
+                    ..view(Tone::Success, lang.pasted(elapsed.as_secs_f32()), Some(pasted_hide(&transcript.text)))
+                });
             }
             PasteOutcome::ClipboardOnly => {
                 info!(session, "text left on the clipboard");
@@ -173,7 +177,12 @@ impl<P: Providers> Controller<P> {
             } else {
                 lang.cleanup_failed(error, clipboard_only)
             };
-            self.show(view(Tone::Warning, message, Some(WARNING_HIDE)));
+            let mut warning = view(Tone::Warning, message, Some(WARNING_HIDE));
+            if !clipboard_only {
+                warning.hide_after = Some(WARNING_HIDE.max(pasted_hide(&transcript.text)));
+                warning.pasted = Some(pasted_text(&job, &transcript));
+            }
+            self.show(warning);
         }
         self.set_state(DictationState::Idle);
     }
@@ -291,6 +300,24 @@ impl<P: Providers> Controller<P> {
         }
         self.set_state(DictationState::Idle);
     }
+}
+
+fn pasted_text(job: &Job, transcript: &Transcript) -> PastedText {
+    let settings = &job.settings;
+    let translated = job.voice.as_ref().is_some_and(|voice| matches!(voice.mode, VoiceMode::Translate));
+    let language = match &transcript.language {
+        _ if translated => settings.config.translate.target_language.clone(),
+        Some(language) => language.clone(),
+        None if settings.lang == Lang::Tr => "tr".into(),
+        None => "en".into(),
+    };
+    PastedText { text: transcript.text.clone(), language, terms: settings.rules.glossary_terms().to_vec() }
+}
+
+/// How long the pasted text stays on screen.
+pub(super) fn pasted_hide(text: &str) -> Duration {
+    let chars = text.chars().take(1_000).count() as u32;
+    (PASTED_HIDE + PASTED_HIDE_PER_CHAR * chars).min(PASTED_HIDE_MAX)
 }
 
 pub(super) struct HistoryContext {

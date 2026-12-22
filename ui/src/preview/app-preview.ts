@@ -14,6 +14,9 @@ const params = new URLSearchParams(location.search);
 const localPreset: Profile = { provider:"local_whisper",id:"local",name:"Local (offline)",base_url:"http://127.0.0.1:1",model:"ggml-large-v3-turbo-q5_0.bin",api_key_ref:null,language:"tr",audio_format:"wav",response_format:"verbose_json",send_prompt:true,send_keywords:false,apply_rules:true,apply_cleanup:false,fallback_profile_id:null };
 // Mirrors the Rust Deepgram Nova-3 preset (docs/reference/live-text.md).
 const deepgramPreset: Profile = { provider:"deepgram",id:"deepgram",name:"Deepgram",base_url:"https://api.deepgram.com/v1",model:"nova-3",api_key_ref:"deepgram",language:"tr",audio_format:"wav",response_format:"json",send_prompt:false,send_keywords:false,apply_rules:true,apply_cleanup:true,fallback_profile_id:null };
+const groqPreset: Profile = { provider: "openai_compatible", id: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3", api_key_ref: "groq", language: "tr", audio_format: "flac", response_format: "verbose_json", send_prompt: true, send_keywords: false, apply_rules: true, apply_cleanup: true, fallback_profile_id: null };
+// Names of keys "stored" in this preview; `keys=true` starts with working services.
+const storedKeys = new Set(params.get("keys") === "true" ? ["groq", "cleanup", "cleanup-openai", "cleanup-groq"] : []);
 const localPreview: LocalState = {
   builds:[{ id:"blas",file:"preview.zip",url:"",sha256:"",size:21715607 },{ id:"cuda12",file:"preview.zip",url:"",sha256:"",size:684913404 }],
   models:[{ id:"ggml-tiny-q5_1.bin",file:"ggml-tiny-q5_1.bin",url:"",sha256:"",size:32152673 },{ id:localPreset.model,file:localPreset.model,url:"",sha256:"",size:574041195 }],
@@ -34,16 +37,11 @@ const config: AppConfig = {
   revision: 0,
   local: { build: "blas", threads: 0, gpu: false, idle_minutes: 10, preload: false, models_folder: null },
   ask: { agent: "chat", base_url: "https://api.openai.com/v1", chat_model: "gpt-4.1-mini", api_key_ref: "ask", claude_model: "sonnet", codex_model: "", permission: "restricted", working_dir: "", timeout_seconds: 180, output: "paste", continue_minutes: 10, cleanup_request: false },
-  cleanup: { enabled: false, base_url: "https://inference.baseten.co/v1", model: "deepseek-ai/DeepSeek-V4.1-Flash-Fast", api_key_ref: "cleanup", prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean", styles: previewStyles },
+  cleanup: { enabled: params.get("pickers") === "true", base_url: "https://inference.baseten.co/v1", model: "deepseek-ai/DeepSeek-V4.1-Flash-Fast", api_key_ref: "cleanup", prompt_override: "", timeout_seconds: 15, reasoning_effort: null, active_style_id: "clean", styles: previewStyles, recent: [] },
   schema_version: 1,
   ui_language: params.get("lang") === "en" ? "en" : "tr",
-  active_profile_id: "preview",
-  profiles: [{
-    provider: "openai_compatible",
-    id: "preview", name: "Groq", base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3",
-    api_key_ref: null, language: "tr", audio_format: "flac", response_format: "verbose_json",
-    send_prompt: true, send_keywords: false, apply_rules: true, apply_cleanup: true, fallback_profile_id: null,
-  }],
+  active_profile_id: "groq",
+  profiles: params.get("pickers") === "true" ? [groqPreset, deepgramPreset] : [groqPreset],
   hotkey: { cancel_keys: [], ask_keys: [], pause_keys: [], style_cycle_keys: [], edit_keys: params.get("voice") === "true" ? ["F18"] : [], translate_keys: params.get("voice") === "true" ? ["F19"] : [], keys: ["RightCtrl", "RightShift"], mode: params.get("mode") === "ptt" ? "push_to_talk" : "toggle", enabled: true },
   recording: { microphone: null, max_seconds: 180, ...speechDetectionDefaults, live_text: params.get("live") === "true" },
   paste: { method: "ctrl_v", after: "none", restore_clipboard: false, trailing_space: true },
@@ -59,6 +57,7 @@ const config: AppConfig = {
   ui: { theme: "system", start_in_tray: false, autostart: false, overlay_position: "right_center", sound_feedback: true, setup_done: params.get("setup") !== "true", check_updates: false },
 };
 
+const initialCleanup = structuredClone(config.cleanup);
 const now = Date.now();
 // The first sentence stays fixed (voice/cleanup scenarios refer to it); the rest vary so lists read naturally.
 const samples = params.get("lang") === "en"
@@ -105,6 +104,7 @@ if (params.get("cleanup") === "true") {
 if (params.get("failed") === "true" && rows[0]) {
   Object.assign(rows[0], { status: "failed", raw_text: "", text: "", error_code: "rate_limited", audio_path: "audio/9.wav" });
 }
+let userRules = "schema: 1\nid: user\nname: User rules\nlanguage: tr\n";
 let paused = params.get("paused") === "true";
 const startingRecording = params.get("recording") === "true";
 let status: DictationStatus = {
@@ -117,6 +117,13 @@ let fileState: FileState = { revision: 0, name: null, phase: "idle", progress: n
   options: { language: null, cleanup: false, speakers: false }, unsaved: false };
 const fileEvent = () => ({ revision: fileState.revision, phase: fileState.phase, progress: fileState.progress, unsaved: fileState.unsaved });
 const fileText = "Toplantı notlarını birlikte gözden geçirelim.";
+let recordedMs = startingRecording ? 42_000 : 0;
+setInterval(() => {
+  if (status.state !== "recording") { recordedMs = 0; return; }
+  recordedMs += 50;
+  const level = Math.max(0, 0.45 + 0.35 * Math.sin(recordedMs / 260) + 0.2 * Math.sin(recordedMs / 90));
+  void emit("recording-progress", { level, elapsed_ms: recordedMs, max_ms: config.recording.max_seconds * 1000 });
+}, 50);
 async function changeStatus(state: DictationStatus["state"]) {
   status = { state, cancel_action: state === "recording" || state === "transcribing" ? "cancel" : null, can_retry: false, waiting: 0, paused: false };
   await emit("dictation-status", status);
@@ -163,13 +170,21 @@ mockIPC(async (command, payload) => {
         fileState = { ...fileState, revision: fileState.revision + 1, phase: "idle", progress: null, result: null, unsaved: false };
       await emit("file-progress", fileEvent());
       return structuredClone(fileState);
-    case "app_info": return { version: "0.2.0", data_dir: "", log_dir: "", system_locale: "tr-TR", debug_build: true };
+    case "app_info": return { version: "0.5.0", data_dir: "", log_dir: "", system_locale: "tr-TR", debug_build: true };
     case "platform_capabilities": return { platform: "windows", local_models: true, per_app_rules: true, overlay: true, media_duck: true, updates: true, tray: true, shortcut_release: true, shortcut_capture: true, shortcut_backend: "windows" };
     case "get_config": return structuredClone(config);
     case "get_status": return structuredClone(status);
     // These responses exercise rendering only; Rust HTTP tests cover the real API.
+    case "cleanup_catalog": {
+      const { default: catalog } = await import("../../../crates/core/src/cleanup/catalog.json");
+      return catalog.map((service) => ({
+        ...service, api_key_ref: !service.base_url || service.base_url.startsWith("http:") ? null : service.id === "baseten" ? "cleanup" : `cleanup-${service.id}`,
+      }));
+    }
     case "cleanup_presets": return [
-      { id: "baseten", name: "Baseten", key_url: "https://app.baseten.co/settings/api_keys", config: structuredClone(config.cleanup) },
+      { id: "baseten", name: "Baseten", key_url: "https://app.baseten.co/settings/api_keys", config: structuredClone(initialCleanup) },
+      ...[["openrouter", "OpenRouter", "https://openrouter.ai/api/v1"], ["google", "Google AI Studio", "https://generativelanguage.googleapis.com/v1beta/openai"], ["deepseek", "DeepSeek", "https://api.deepseek.com/v1"], ["openai", "OpenAI", "https://api.openai.com/v1"], ["groq", "Groq", "https://api.groq.com/openai/v1"]]
+        .map(([id, name, base_url]) => ({ id, name, key_url: `${new URL(base_url).origin}/keys`, config: { ...config.cleanup, base_url, model: `${id}-preview`, api_key_ref: `cleanup-${id}` } })),
       { id: "local", name: "Local", key_url: "", config: { ...config.cleanup, base_url: "http://127.0.0.1:11434/v1", model: "qwen3:4b", api_key_ref: null } },
       { id: "custom", name: "Custom", key_url: "", config: { ...config.cleanup, base_url: "", model: "", api_key_ref: "cleanup-custom" } },
     ];
@@ -179,6 +194,12 @@ mockIPC(async (command, payload) => {
     };
     case "cleanup_style_defaults": return structuredClone(styleDefaults);
     case "translate_languages": return structuredClone(translateLanguages);
+    case "set_active_profile": {
+      config.active_profile_id = (payload as { id: string }).id;
+      config.revision++;
+      await emit("config-changed", structuredClone(config));
+      return;
+    }
     case "set_active_style": {
       const id = (payload as { id: string }).id;
       if (!config.cleanup.styles.some((style) => style.id === id)) throw { code: "invalid_input", message: "unknown cleanup style", kind: null };
@@ -187,8 +208,9 @@ mockIPC(async (command, payload) => {
       await emit("config-changed", structuredClone(config));
       return structuredClone(config);
     }
-    case "has_api_key": return false;
-    case "set_api_key": return;
+    case "has_api_key": return storedKeys.has((payload as { keyRef: string }).keyRef);
+    case "set_api_key": storedKeys.add((payload as { keyRef: string }).keyRef); return;
+    case "delete_api_key": storedKeys.delete((payload as { keyRef: string }).keyRef); return;
     case "test_cleanup": {
       const { active_style_id: id } = (payload as { config: AppConfig["cleanup"] }).config;
       const fallback = styleDefaults.find((style) => style.id === (id === "raw" ? "clean" : id));
@@ -217,7 +239,7 @@ mockIPC(async (command, payload) => {
     case "set_hotkey_capture":
     case "validate_hotkey": return;
     case "history_recent": return rows.slice(0, (payload as {limit: number}).limit);
-    case "history_search": return rows;
+    case "history_search": return rows.filter((row) => row.text.toLocaleLowerCase("tr").includes((payload as {query: string}).query.toLocaleLowerCase("tr")));
     case "history_delete": rows = rows.filter(row => row.id !== (payload as {id: number}).id); return;
     case "history_clear": rows = []; return;
     case "history_update_text": {
@@ -255,7 +277,13 @@ mockIPC(async (command, payload) => {
       const selected = rows.filter(row => row.created_at_ms >= (sinceMs ?? -Infinity) && row.created_at_ms < untilMs);
       return { dictations: selected.length, successful: selected.length, audio_ms: selected.reduce((n,row) => n + row.audio_ms, 0), characters: selected.reduce((n,row) => n + Array.from(row.text).length, 0), average_latency_ms: selected.length ? selected.reduce((n,row) => n + row.latency_ms, 0) / selected.length : 0 };
     }
-    case "parse_user_rules": return { schema: 1, id: "user", name: "User rules", language: "tr", terms: ["GitHub"], corrections: {}, replacements: [] };
+    // JSON is valid YAML, so it stands in for the real renderer; the first text is the fixed sample.
+    case "parse_user_rules": {
+      const { yaml } = payload as { yaml: string };
+      return yaml.startsWith("{") ? JSON.parse(yaml) : { schema: 1, id: "user", name: "User rules", language: "tr", terms: ["GitHub", "Svelte"], corrections: { FiveM: ["fayfem", "five em"] }, replacements: [] };
+    }
+    case "render_user_rules": return JSON.stringify((payload as { pack: unknown }).pack, null, 2);
+    case "save_user_rules": userRules = (payload as { yaml: string }).yaml; return [];
     case "rules_preview": {
       const source = (payload as {text: string}).text;
       // A fixed example for visual review; Rust tests verify the real conversion.
@@ -272,7 +300,9 @@ mockIPC(async (command, payload) => {
     case "take_startup_notices":
     case "list_microphones":
       return [];
-    case "profile_presets": return [deepgramPreset, localPreset];
+    case "profile_presets": return [groqPreset, { ...groqPreset, id: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1", model: "gpt-transcribe", api_key_ref: "openai" },
+      { ...deepgramPreset, provider: "elevenlabs", id: "elevenlabs", name: "ElevenLabs Scribe v2", base_url: "https://api.elevenlabs.io/v1", model: "scribe_v2", api_key_ref: "elevenlabs" },
+      deepgramPreset, localPreset, { ...groqPreset, id: "custom", name: "Custom", base_url: "", model: "", api_key_ref: "custom" }];
     case "streaming_supported": {
       const profile = config.profiles.find((p) => p.id === (payload as {profileId:string}).profileId);
       if (!profile) throw {code:"invalid_input",message:"unknown profile",kind:null};
@@ -298,13 +328,18 @@ mockIPC(async (command, payload) => {
     case "local_delete": localPreview.installed=localPreview.installed.filter(id => id !== (payload as {id:string}).id); return;
     case "test_connection": {
       const profile = (payload as {profile:Profile}).profile;
-      if (profile.provider !== "local_whisper") throw {code:"unavailable",message:"Read-only browser preview",kind:null};
+      // Hosted services answer unless the test asks for a refusal; nothing is sent anywhere.
+      if (profile.provider !== "local_whisper") {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        if (params.get("badKey") === "true") throw { code: "provider", message: "", kind: "auth" };
+        return;
+      }
       if (!localPreview.installed.includes(profile.model) || !localPreview.installed.includes(config.local.build)) throw {code:"local_not_installed",message:"",kind:null};
       localPreview.running_model=profile.model; localPreview.running_build=config.local.build;
       return;
     }
     case "prompt_budget": return { prompt: null, included_terms: [], dropped_terms: [], estimated_tokens: 0 };
-    case "get_user_rules": return "schema: 1\nid: user\nname: User rules\nlanguage: tr\n";
+    case "get_user_rules": return userRules;
     default: throw { code: "unavailable", message: "Read-only browser preview", kind: null };
   }
 }, { shouldMockEvents: true });

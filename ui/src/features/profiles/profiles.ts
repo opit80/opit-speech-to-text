@@ -1,5 +1,5 @@
 import type { MessageKey } from "../../lib/i18n";
-import type { AppConfig, AudioFormat, Profile, ProviderKind } from "../../lib/bridge/types";
+import type { AppConfig, AudioFormat, Lang, Profile, ProviderKind } from "../../lib/bridge/types";
 
 /** How each provider kind is named in the profile form. */
 export const PROVIDER_KEYS: Record<ProviderKind, MessageKey> = {
@@ -86,5 +86,17 @@ export function profileProblems(profile: Profile, allProfiles: Profile[]): Profi
   return problems;
 }
 
-/** Transcription languages offered in the profile form (ISO-639-1, plus "auto"). */
-export const LANGUAGES = ["tr", "en", "de", "fr", "es", "it", "ru", "ar", "auto"] as const;
+/** Transcription languages offered for profiles and files (ISO-639-1, plus "auto"). */
+export const LANGUAGES = [
+  "tr", "en", "de", "fr", "es", "it", "pt", "ru", "ar", "ja", "ko", "zh", "nl", "pl", "uk", "az", "auto",
+] as const;
+
+/** Options for a language list, named in the UI language; an unlisted `current` code stays selectable. */
+export function transcriptionLanguages(lang: Lang, current: string, autoLabel: string): { value: string; label: string }[] {
+  let names: Intl.DisplayNames | null = null;
+  try { names = new Intl.DisplayNames([lang], { type: "language" }); } catch { /* Show bare codes. */ }
+  const name = (code: string) => { try { return names?.of(code) ?? code; } catch { return code; } };
+  const codes: string[] = [...LANGUAGES];
+  if (current && !codes.includes(current)) codes.push(current);
+  return codes.map((code) => ({ value: code, label: code === "auto" ? autoLabel : `${name(code)} (${code})` }));
+}

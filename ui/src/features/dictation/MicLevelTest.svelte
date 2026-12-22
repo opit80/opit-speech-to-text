@@ -4,7 +4,6 @@
   import { app, errorText, t } from "../../lib/state/app.svelte";
   import { onMicTest, type UnlistenFn } from "../../lib/bridge/events";
   import type { MicTestEvent } from "../../lib/bridge/types";
-  import { rmsToDb } from "./speech-detection";
   import Banner from "../../lib/components/Banner.svelte";
   import Button from "../../lib/components/Button.svelte";
   import Icon from "../../lib/components/Icon.svelte";
@@ -18,8 +17,6 @@
   let starting = $state(false);
   let running = $state(false);
   let shown = $state(0);
-  let db = $state(-120);
-  let using = $state<string | null>(null);
   let fellBack = $state(false);
   let verdict = $state<Verdict | null>(null);
   let error = $state<string | null>(null);
@@ -35,7 +32,6 @@
   function handle(event: MicTestEvent) {
     if (disposed || !(starting || running)) return;
     if (event.kind === "level") {
-      db = rmsToDb(event.value);
       shown = Math.max(event.value, shown * 0.85);
       peak = Math.max(peak, event.value);
     } else {
@@ -62,18 +58,15 @@
     const gen = ++generation;
     error = null;
     verdict = null;
-    using = null;
     fellBack = false;
     shown = 0;
     peak = 0;
-    db = -120;
     starting = true;
     try {
       await subscription;
       if (gen !== generation || disposed) return;
       const opened = await api.micTestStart(device);
       if (gen !== generation || disposed) return;
-      using = opened;
       fellBack = device !== null && opened !== device;
       starting = false;
       running = true;
@@ -136,15 +129,9 @@
     {#if running}<span class="muted" role="status">{t("mic.speak")}</span>{/if}
   </div>
   {#if running || starting}<LevelMeter level={shown} />{/if}
-  {#if running}<span class="muted using">{t("mic.db", { db: db.toFixed(0) })}</span>{/if}
-  {#if using}<p class="muted using">{t("mic.using", { device: using })}</p>{/if}
   {#if fellBack}<Banner tone="warning">{t("mic.fell_back")}</Banner>{/if}
   {#if verdict}
     <Banner tone={verdict === "good" ? "success" : "warning"}>{t(verdictKey[verdict])}</Banner>
   {/if}
   {#if error}<Banner tone="error">{error}</Banner>{/if}
 </div>
-
-<style>
-  .using { font-size: var(--text-sm); overflow-wrap: anywhere; }
-</style>

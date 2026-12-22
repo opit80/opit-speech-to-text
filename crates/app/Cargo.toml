@@ -49,6 +49,7 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
     "Win32_System_WinRT",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_NetworkManagement_IpHelper",

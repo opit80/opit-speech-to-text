@@ -9,6 +9,8 @@ export default defineConfig({
     // Must match build.devUrl in crates/app/tauri.conf.json.
     port: 5173,
     strictPort: true,
+    // app-preview.html reads the service catalogue.
+    fs: { allow: [".", "../crates/core/src/cleanup"] },
   },
   build: {
     outDir: "dist",

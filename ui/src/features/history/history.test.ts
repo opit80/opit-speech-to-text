@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { HISTORY_PAGE, refreshHistory, refreshWindow, sameList } from "./history";
+import { groupByDay, HISTORY_PAGE, refreshHistory, refreshWindow, sameList } from "./history";
 import type { Dictation } from "../../lib/bridge/types";
 
 const row = (id: number) => ({ id, text: `row ${id}`, audio_path: `${id}.wav` }) as Dictation;
@@ -51,4 +51,13 @@ it("preserves the loaded window across command-sized pages and handles an exhaus
   const exhausted = await refreshHistory(recent, 650);
   expect(exhausted.rows).toEqual(stored);
   expect(exhausted.hasMore).toBe(false);
+});
+
+it("groups rows by local day without reordering them", () => {
+  const at = (id: number, day: number, hour: number) => ({ id, created_at_ms: new Date(2026, 9, day, hour).getTime() }) as Dictation;
+  const groups = groupByDay([at(5, 2, 9), at(4, 1, 23), at(3, 1, 0), at(2, 2, 1)]);
+  expect(groups.map((g) => g.rows.map((r) => r.id))).toEqual([[5], [4, 3], [2]]);
+  // A clock change can make a day appear twice; its keys must still differ.
+  expect(new Set(groups.map((g) => g.key)).size).toBe(3);
+  expect(groupByDay([])).toEqual([]);
 });

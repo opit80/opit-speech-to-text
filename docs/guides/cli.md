@@ -1,8 +1,8 @@
 # Opit Speech to Text command-line control
 
 Opit Speech to Text includes a new console tool, `opit.exe`, installed next to
-`opit-speech-to-text.exe`. Start the tray app and finish profile setup first.
-Settings → Advanced → Folders shows the CLI path with a copy button. The default install path is
+`opit-speech-to-text.exe`. Start the tray app and finish the service setup first.
+Settings → General → Folders shows the CLI path with a copy button. The default install path is
 `%LOCALAPPDATA%\Opit Speech to Text\opit.exe`. Call the full path, or add its folder
 to your own user PATH manually. The installer does not change PATH.
 

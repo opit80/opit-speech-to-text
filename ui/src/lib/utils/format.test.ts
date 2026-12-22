@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatClock, formatDateTime, formatMilliseconds, formatSeconds } from "./format";
+import { dayKey, formatClock, formatDateTime, formatDay, formatMilliseconds, formatSeconds, formatTime } from "./format";
 
 describe("format", () => {
   const now = new Date(2026, 9, 1, 18, 0).getTime();
@@ -9,6 +9,22 @@ describe("format", () => {
   it("adds the date for other days and the year for other years", () => {
     expect(formatDateTime(new Date(2026, 8, 12, 14, 5).getTime(), "tr", now)).toMatch(/12 Eyl.*14:05/);
     expect(formatDateTime(new Date(2025, 8, 12, 14, 5).getTime(), "en", now)).toMatch(/2025/);
+  });
+  it("names today and yesterday, then dates", () => {
+    expect(formatDay(new Date(2026, 9, 1, 0, 0).getTime(), "tr", now)).toBe("Bugün");
+    expect(formatDay(new Date(2026, 8, 30, 23, 59).getTime(), "tr", now)).toBe("Dün");
+    expect(formatDay(new Date(2026, 8, 30, 0, 0).getTime(), "en", now)).toBe("Yesterday");
+    expect(formatDay(new Date(2026, 8, 12, 14, 5).getTime(), "tr", now)).toMatch(/12 Eylül.*Cumartesi/);
+    expect(formatDay(new Date(2026, 8, 12, 14, 5).getTime(), "tr", now)).not.toMatch(/2026/);
+    expect(formatDay(new Date(2025, 8, 12, 14, 5).getTime(), "en", now)).toMatch(/2025/);
+  });
+  it("treats January 1 as the day after December 31", () => {
+    expect(formatDay(new Date(2025, 11, 31, 22, 0).getTime(), "en", new Date(2026, 0, 1, 1, 0).getTime())).toBe("Yesterday");
+  });
+  it("formats the time and the local day key", () => {
+    expect(formatTime(new Date(2026, 9, 1, 9, 5).getTime(), "tr")).toBe("09:05");
+    expect(dayKey(new Date(2026, 9, 1, 0, 0).getTime())).toBe("2026-10-01");
+    expect(dayKey(new Date(2026, 9, 1, 23, 59).getTime())).toBe("2026-10-01");
   });
   it("formats seconds with the right decimal mark and unit", () => {
     expect(formatSeconds(900, "tr")).toBe("0,9 sn");
