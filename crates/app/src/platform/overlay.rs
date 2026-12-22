@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn stage_text_wraps_and_ellipsizes_at_whole_words() {
         let measure = |s: &str| s.chars().count() as i32;
-        assert_eq!(fit_status("Çevriliyor…", 20, measure), "Çevriliyor…");
+        assert_eq!(fit_status("Yazıya dökülüyor…", 20, measure), "Yazıya dökülüyor…");
         assert_eq!(
             fit_status("Yeniden deneniyor 120 saniye sonra", 20, measure),
             "Yeniden deneniyor\n120 saniye sonra"

@@ -196,7 +196,7 @@ impl Lang {
     }
 
     pub fn transcribing(self) -> &'static str {
-        self.pick("Transcribing…", "Çevriliyor…")
+        self.pick("Transcribing…", "Yazıya dökülüyor…")
     }
 
     pub fn retry_wait(self, progress: opit_core::provider::retry::RetryWait) -> String {
@@ -222,7 +222,7 @@ impl Lang {
     }
 
     pub fn clipboard_only(self) -> &'static str {
-        self.pick("In clipboard — press Ctrl+V to paste", "Panoda — Ctrl+V ile yapıştır")
+        self.pick("In clipboard — press Ctrl+V to paste", "Panoda — Ctrl+V ile yapıştırın")
     }
 
     /// The clipboard could not be written, so nothing was pasted.
@@ -276,7 +276,7 @@ impl Lang {
     }
 
     pub fn hotkey_failed(self) -> &'static str {
-        self.pick("Shortcut unavailable — use the tray icon", "Kısayol kurulamadı — tray simgesini kullan")
+        self.pick("Shortcut unavailable — use the tray icon", "Kısayol kurulamadı — sistem tepsisini kullanın")
     }
 
     pub fn error(self, kind: ErrorKind) -> &'static str {
