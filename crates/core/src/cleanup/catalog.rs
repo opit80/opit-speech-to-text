@@ -22,6 +22,9 @@ pub struct CatalogService {
     /// Models that answer without thinking first, or have no room for it in their output limit.
     #[serde(skip_serializing)]
     direct: Vec<String>,
+    /// Thinking models that answer at once when asked with `reasoning_effort: "none"`.
+    #[serde(skip_serializing)]
+    no_thinking: Vec<String>,
     /// None for programs on this computer, which need no key.
     #[serde(default)]
     pub api_key_ref: Option<String>,
@@ -63,6 +66,11 @@ pub(super) fn fixed_temperature(base_url: &str, model: &str) -> bool {
 pub(super) fn may_reason(base_url: &str, model: &str) -> bool {
     let mut services = services_at(base_url).peekable();
     services.peek().is_some() && services.all(|s| !s.direct.iter().any(|m| m == model.trim()))
+}
+
+/// Whether `reasoning_effort: "none"` is known to turn the model's thinking off.
+pub(super) fn can_skip_thinking(base_url: &str, model: &str) -> bool {
+    services_at(base_url).any(|s| s.no_thinking.iter().any(|m| m == model.trim()))
 }
 
 #[cfg(test)]
@@ -112,6 +120,18 @@ mod tests {
         assert!(!may_reason("https://api.openai.com/v1", " gpt-4.1-mini"));
         assert!(!may_reason("https://api.groq.com/openai/v1", "llama-3.1-8b-instant"));
         assert!(!may_reason("http://127.0.0.1:1/v1", "some-model"));
+    }
+
+    #[test]
+    fn thinking_is_skipped_only_for_models_known_to_allow_it() {
+        let fireworks = "https://api.fireworks.ai/inference/v1";
+        let model = "accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast";
+        assert!(can_skip_thinking(&format!("{fireworks}/ "), &format!(" {model}")));
+        assert!(can_skip_thinking("https://api.groq.com/openai/v1", "qwen/qwen3.8-27b"));
+        assert!(!can_skip_thinking("https://api.groq.com/openai/v1", "openai/gpt-oss-120b"));
+        assert!(!can_skip_thinking("https://api.deepseek.com/v1", "deepseek-v4-flash"));
+        assert!(!can_skip_thinking(fireworks, "a-model-newer-than-the-list"));
+        assert!(!can_skip_thinking("http://127.0.0.1:1/v1", model));
     }
 
     #[test]

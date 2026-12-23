@@ -63,6 +63,14 @@ const OTHER_PURPOSE =
 const direct = (model) => !OTHER_PURPOSE.test(model.id)
   && (model.reasoning === false || (model.limit?.output > 0 && model.limit.output < 8192));
 
+// Services that take `reasoning_effort: "none"` for every model whose thinking can be switched off,
+// although the catalogue only lists a switch for them.
+const NONE_IS_OFF = new Set(["fireworks-ai"]);
+// Thinking models that answer at once when asked with `reasoning_effort: "none"`.
+const skipsThinking = (provider, model) => (model.reasoning_options ?? []).some((option) =>
+  (option.type === "effort" && option.values?.includes("none"))
+  || (option.type === "toggle" && NONE_IS_OFF.has(provider.id)));
+
 const template = (url) => url.replace(/\$\{(\w+)\}/g, "{$1}").replace(/\/+$/, "");
 
 function chats(provider, model, url) {
@@ -77,14 +85,15 @@ const text = /^https?:/.test(source) ? await (await fetch(source)).text() : awai
 const services = Object.values(JSON.parse(text)).map((provider) => {
   const entry = { id: provider.id, name: provider.name, docs_url: provider.doc };
   const address = ADDRESSES[provider.id] ?? provider.api;
-  if (UNSUPPORTED.has(provider.id)) return { ...entry, base_url: "", models: [], fixed_temperature: [], direct: [] };
+  if (UNSUPPORTED.has(provider.id)) return { ...entry, base_url: "", models: [], fixed_temperature: [], direct: [], no_thinking: [] };
   if (!address) throw new Error(`${provider.id} has no address: add it to ADDRESSES or UNSUPPORTED`);
   const base_url = template(address);
   const models = Object.values(provider.models).filter((model) => chats(provider, model, base_url));
   const ids = (list) => list.map((model) => model.id).sort((a, b) => a.localeCompare(b, "en"));
   const fixed_temperature = ids(models.filter((model) => model.temperature === false));
   const answersDirectly = ids(Object.values(provider.models).filter(direct));
-  return { ...entry, base_url, models: ids(models), fixed_temperature, direct: answersDirectly };
+  const no_thinking = ids(models.filter((model) => skipsThinking(provider, model)));
+  return { ...entry, base_url, models: ids(models), fixed_temperature, direct: answersDirectly, no_thinking };
 });
 services.sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id, "en"));
 // One service per line keeps updates reviewable.

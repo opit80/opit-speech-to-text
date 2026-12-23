@@ -11,6 +11,7 @@ pub enum ProviderKind {
     OpenaiCompatible,
     Elevenlabs,
     Deepgram,
+    Gemini,
     LocalWhisper,
 }
 
@@ -82,6 +83,7 @@ pub mod presets {
     pub const OPENAI_ID: &str = "openai";
     pub const ELEVENLABS_ID: &str = "elevenlabs";
     pub const DEEPGRAM_ID: &str = "deepgram";
+    pub const GEMINI_ID: &str = "gemini";
 
     pub fn deepgram() -> Profile {
         Profile {
@@ -96,6 +98,25 @@ pub mod presets {
             response_format: ResponseFormat::Json,
             send_prompt: false,
             send_keywords: false,
+            apply_rules: true,
+            apply_cleanup: true,
+            fallback_profile_id: None,
+        }
+    }
+
+    pub fn gemini() -> Profile {
+        Profile {
+            provider: ProviderKind::Gemini,
+            id: GEMINI_ID.into(),
+            name: "Google Gemini".into(),
+            base_url: "https://generativelanguage.googleapis.com/v1beta".into(),
+            model: "gemini-transcribe-1".into(),
+            api_key_ref: Some(GEMINI_ID.into()),
+            language: "tr".into(),
+            audio_format: AudioFormat::Wav,
+            response_format: ResponseFormat::Json,
+            send_prompt: false,
+            send_keywords: true,
             apply_rules: true,
             apply_cleanup: true,
             fallback_profile_id: None,
@@ -221,6 +242,17 @@ mod tests {
         assert_eq!(profile.audio_format, AudioFormat::Wav);
         assert_eq!(profile.response_format, ResponseFormat::Json);
         assert!(!profile.send_prompt && !profile.send_keywords && profile.apply_rules);
+    }
+
+    #[test]
+    fn gemini_preset_sends_terms_and_uses_a_separate_key() {
+        let profile = presets::gemini();
+        assert_eq!(serde_json::to_value(&profile).unwrap()["provider"], "gemini");
+        assert_eq!(profile.model, "gemini-transcribe-1");
+        assert_eq!(profile.api_key_ref.as_deref(), Some("gemini"));
+        assert_eq!(profile.audio_format, AudioFormat::Wav);
+        assert!(!profile.send_prompt && profile.send_keywords && profile.apply_rules);
+        assert!(!profile.supports_streaming() && !profile.is_insecure());
     }
 
     #[test]

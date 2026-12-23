@@ -272,7 +272,7 @@ async fn equally_slow_valid_responses_succeed_for_cleanup_voice_modes_and_ask() 
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(1200)).set_body_json(
             serde_json::json!({
-                "choices": [{"message": {"content": "Edited text."}, "finish_reason": "stop"}]
+                "choices": [{"message": {"content": "Some input text."}, "finish_reason": "stop"}]
             }),
         ))
         .expect(3)
@@ -291,7 +291,7 @@ async fn equally_slow_valid_responses_succeed_for_cleanup_voice_modes_and_ask() 
         client.complete(&messages),
     );
     for result in [cleaned, generated, answer] {
-        assert_eq!(result.unwrap(), "Edited text.");
+        assert_eq!(result.unwrap(), "Some input text.");
     }
     assert_eq!(stats.attempts(), 1);
     assert!(started.elapsed() >= Duration::from_millis(1200));
@@ -575,10 +575,10 @@ async fn builtins_reject_unrelated_meta_replies_and_keep_rules_applied_text() {
 #[tokio::test]
 async fn overlap_guard_allows_edits_prompt_restructuring_and_short_or_custom_inputs() {
     for (id, input, answer) in [
-        ("clean", "ıı şey yani İstanbul için API kaydı aç", "İSTANBUL için api KAYDI aç."),
+        ("clean", "ıı şey yani İstanbul için API kaydı aç", "Şey yani İSTANBUL için api KAYDI aç."),
         ("formal", "dosyaları bugün bana yolla", "Dosyaları bugün iletmenizi rica ederim."),
         ("prompt", "Atlas veya Nebula", "Goal: Atlas veya Nebula\nExpected output: Atlas veya Nebula"),
-        ("clean", "evet tamam", "Anlaşıldı."),
+        ("casual", "evet tamam", "Anlaşıldı."),
         ("custom-rewrite", "Atlas ayarlarını hemen aç", "Completely different wording is permitted here."),
     ] {
         let server = MockServer::start().await;
@@ -705,7 +705,7 @@ async fn review_dictated_transcript_requests_and_missing_transcript_statements_a
         ("transcript dosyasını arşive ekle", "Transcript dosyasını arşive ekleyin."),
         ("keep every provided transcript intact", "Do not shorten the provided transcript."),
     ] {
-        assert_eq!(review_response("clean", input, answer).await.unwrap(), answer);
+        assert_eq!(review_response("casual", input, answer).await.unwrap(), answer);
     }
 }
 
@@ -721,11 +721,23 @@ async fn review_turkish_suffix_rewrites_keep_a_shared_stem() {
 }
 
 #[tokio::test]
+async fn only_clean_keeps_the_spoken_words_when_the_model_rewords_them() {
+    let (input, answer) = ("yani şu işi bugün bitir pardon yarın", "Bu görevi yarın tamamla.");
+    let clean = review_response("clean", input, answer).await.unwrap();
+    for word in ["Yani", "işi", "bugün", "bitir", "pardon", "yarın"] {
+        assert!(clean.contains(word), "{clean}");
+    }
+    for id in ["formal", "casual", "prompt", "custom-rewrite"] {
+        assert_eq!(review_response(id, input, answer).await.unwrap(), answer);
+    }
+}
+
+#[tokio::test]
 async fn paraphrases_do_not_need_exact_word_overlap() {
     for (id, input, answer) in [
         ("formal", "bana hemen haber ver", "Lütfen tarafıma derhâl bildirin."),
         ("casual", "bana hemen haber ver", "Çabucak bilgilendirir misin?"),
-        ("clean", "Görüşmeyi erteledik", "Toplantıyı öteledik."),
+        ("casual", "Görüşmeyi erteledik", "Toplantıyı öteledik."),
         ("prompt", "keep the copies somewhere safe", "Store all duplicates securely."),
     ] {
         assert_eq!(review_response(id, input, answer).await.unwrap(), answer);
@@ -765,7 +777,7 @@ async fn prompt_rejects_new_instruction_markers_without_rejecting_dictated_marke
     ] {
         assert_eq!(review_response("prompt", input, answer).await.unwrap(), answer);
     }
-    for id in ["clean", "formal", "casual", "custom-rewrite"] {
+    for id in ["formal", "casual", "custom-rewrite"] {
         assert_eq!(review_response(id, "Atlas", "Atlas glossary.").await.unwrap(), "Atlas glossary.");
     }
 }
@@ -897,10 +909,10 @@ async fn cleanup_preserves_corrected_words_and_detects_answers_that_reuse_input_
         ("clean", "gıt hap kubernetis paytın", "GitHub, Kubernetes, Python."),
         ("clean", "Git Hub and cough car", "GitHub and Kafka."),
         ("clean", "why did the backup jobs fale", "Why did the backup jobs fail?"),
-        ("clean", "yedekleme işleri niye başarısız oldu", "Yedekleme işleri neden başarısız oldu?"),
+        ("clean", "yedekleme işleri niye başarısız oldu", "Yedekleme işleri niye başarısız oldu?"),
         ("prompt", "why did the backup jobs fail", "I'd like to know why the backup jobs failed."),
         ("formal", "please send the report tomorrow", "Could you send me the report tomorrow?"),
-        ("clean", "Neden Atlas çalışmıyor diye sordum", "Atlas'ın neden çalışmadığını sordum."),
+        ("casual", "Neden Atlas çalışmıyor diye sordum", "Atlas'ın neden çalışmadığını sordum."),
     ] {
         assert_eq!(review_response(style, input, answer).await.unwrap(), answer);
     }

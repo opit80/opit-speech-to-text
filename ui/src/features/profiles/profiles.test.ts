@@ -89,7 +89,7 @@ describe("presetProfile", () => {
 });
 
 describe("provider kinds", () => {
-  const kinds: ProviderKind[] = ["openai_compatible", "elevenlabs", "local_whisper", "deepgram"];
+  const kinds: ProviderKind[] = ["openai_compatible", "elevenlabs", "local_whisper", "deepgram", "gemini"];
 
   it("shows live text only for streaming providers", () => {
     expect(kinds.filter(supportsLiveText)).toEqual(["elevenlabs", "deepgram"]);
@@ -97,10 +97,11 @@ describe("provider kinds", () => {
   it("names every provider", () => {
     expect(kinds.map((kind) => PROVIDER_KEYS[kind])).toEqual([
       "profiles.provider.openai", "profiles.provider.elevenlabs", "profiles.preset.local", "profiles.provider.deepgram",
+      "profiles.provider.gemini",
     ]);
   });
   it("fixes the upload format where the provider decides it", () => {
-    expect(kinds.map(fixedAudioFormat)).toEqual([false, true, true, true]);
+    expect(kinds.map(fixedAudioFormat)).toEqual([false, true, true, true, true]);
   });
   it("sends Deepgram audio as WAV", () => {
     expect(storedAudioFormat("deepgram", "flac")).toBe("wav");

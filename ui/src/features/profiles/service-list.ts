@@ -1,12 +1,13 @@
 import type { Profile } from "../../lib/bridge/types";
 
-const PRESET_IDS = ["elevenlabs", "groq", "openai", "deepgram", "local"];
+const PRESET_IDS = ["elevenlabs", "groq", "openai", "deepgram", "gemini", "local"];
 
 const KEY_PAGES: Record<string, string> = {
   "api.groq.com": "https://console.groq.com/keys",
   "api.openai.com": "https://platform.openai.com/api-keys",
   "api.elevenlabs.io": "https://elevenlabs.io/app/settings/api-keys",
   "api.deepgram.com": "https://console.deepgram.com",
+  "generativelanguage.googleapis.com": "https://aistudio.google.com/apikey",
 };
 
 /** Where to get a key for a known hosted service; "" for local, custom and unencrypted addresses. */

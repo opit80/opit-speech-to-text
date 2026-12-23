@@ -932,7 +932,7 @@ async fn testing_raw_style_uses_clean_and_contacts_the_provider() {
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "choices": [{"message": {"content": "A synthetic result."}}]
+            "choices": [{"message": {"content": "Today we have a meeting. It starts at three."}}]
         })))
         .expect(1)
         .mount(&server)
@@ -941,7 +941,7 @@ async fn testing_raw_style_uses_clean_and_contacts_the_provider() {
     config.api_key_ref = None;
     let (client, prompt, sample, style) = f.core.cleanup_test_client(config).unwrap();
     assert_eq!(style, "Clean");
-    assert_eq!(client.clean(&sample, &prompt).await.unwrap(), "A synthetic result.");
+    assert_eq!(client.clean(&sample, &prompt).await.unwrap(), "Today we have a meeting. It starts at three.");
 }
 
 #[test]

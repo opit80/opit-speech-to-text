@@ -18,10 +18,11 @@ pub const DELETE_CREDENTIALS_FLAG: &str = "--delete-credentials";
 /// The file is read as plain JSON (no schema, no migration), so a damaged or newer config
 /// still gives up its refs.
 pub fn credential_refs(config_json: Option<&str>) -> Vec<String> {
-    let mut refs: BTreeSet<String> = [presets::groq(), presets::openai(), presets::elevenlabs(), presets::deepgram()]
-        .into_iter()
-        .filter_map(|profile| profile.api_key_ref)
-        .collect();
+    let mut refs: BTreeSet<String> =
+        [presets::groq(), presets::openai(), presets::elevenlabs(), presets::deepgram(), presets::gemini()]
+            .into_iter()
+            .filter_map(|profile| profile.api_key_ref)
+            .collect();
     refs.insert("ask".into());
     refs.extend(opit_core::cleanup::presets().into_iter().filter_map(|p| p.config.api_key_ref));
     refs.extend(opit_core::cleanup::catalog().iter().filter_map(|service| service.api_key_ref.clone()));
@@ -117,6 +118,7 @@ mod tests {
             "cleanup-openrouter",
             "deepgram",
             "elevenlabs",
+            "gemini",
             "groq",
             "openai",
         ]

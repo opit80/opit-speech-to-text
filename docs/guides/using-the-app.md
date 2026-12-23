@@ -11,8 +11,8 @@ The app puts an icon in the tray and opens its window. A setup wizard opens on t
 
 1. **Language**: the language of the app's menus and messages (English or Turkish). The language
    you dictate in is set per profile.
-2. **Provider**: ElevenLabs Scribe v2 (recommended), Groq, OpenAI, Deepgram, a local model
-   (Windows only) or your own OpenAI-compatible server. Paste your API key and test the connection.
+2. **Provider**: ElevenLabs Scribe v2 (recommended), Groq, OpenAI, Deepgram, Google Gemini,
+   a local model (Windows only) or your own OpenAI-compatible server. Paste your API key and test the connection.
 3. **Microphone**: pick a device and check that the level meter moves.
 4. **Shortcut**: choose the dictation shortcut and, on Windows, the mode. The Windows default is
    **Right Ctrl + Right Shift**; the Linux default is `Ctrl+Shift+F9`. On Linux, **Test command**

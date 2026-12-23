@@ -18,7 +18,7 @@
   <a href="https://github.com/opit80/opit-speech-to-text/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/using-the-app.md">User guide</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="docs/releases/0.5.0.md">What's new in 0.5.0</a>
+  <a href="docs/releases/0.5.1.md">What's new in 0.5.1</a>
 </p>
 
 <p align="center">
@@ -61,8 +61,8 @@ through language, provider, microphone and shortcut.
 | Feature | What it does |
 |---|---|
 | **Dictate anywhere** | One global shortcut for every app; toggle, or hold to talk on Windows. Paste at the cursor or keep the text on the clipboard. |
-| **Choose the speech service** | ElevenLabs Scribe v2, Groq Whisper, OpenAI, Deepgram Nova-3 or any OpenAI-compatible server, with an optional fallback. Offline Whisper models on Windows. |
-| **AI cleanup** | Optional: removes fillers and fixes punctuation in the style you pick. Works with the services in the models.dev catalogue, a local server such as Ollama, or your own endpoint. |
+| **Choose the speech service** | ElevenLabs Scribe v2, Groq Whisper, OpenAI, Deepgram Nova-3, Google Gemini Transcribe or any OpenAI-compatible server, with an optional fallback. Offline Whisper models on Windows. |
+| **AI cleanup** | Optional: fixes misheard words and punctuation, or rewrites in the style you pick. Works with the services in the models.dev catalogue, a local server such as Ollama, or your own endpoint. |
 | **See what was pasted** | The panel shows the pasted text for a moment. On Windows it underlines words that the system's spell checker does not know. |
 | **Voice commands** | Ask a question, dictate straight into another language or, on Windows, rewrite the selected text by voice. |
 | **Audio and video files** | Transcribe recordings to text or SRT subtitles in the app or with the `opit` command line. |
@@ -88,7 +88,8 @@ through language, provider, microphone and shortcut.
 | Groq | `whisper-large-v3` | OpenRouter | `google/gemini-2.5-flash-lite` |
 | OpenAI | `gpt-transcribe` | Groq | `llama-3.1-8b-instant` |
 | Deepgram | `nova-3` | OpenAI | `gpt-4.1-mini` |
-| Local, offline (Windows) | `ggml-large-v3-turbo-q5_0` | DeepSeek, Baseten, Ollama and more | see [AI cleanup](docs/guides/ai-cleanup.md) |
+| Google Gemini | `gemini-transcribe-1` | DeepSeek, Baseten, Ollama and more | see [AI cleanup](docs/guides/ai-cleanup.md) |
+| Local, offline (Windows) | `ggml-large-v3-turbo-q5_0` | | |
 | Any OpenAI-compatible server | your choice | Any OpenAI-compatible server | your choice |
 
 ## Platform notes

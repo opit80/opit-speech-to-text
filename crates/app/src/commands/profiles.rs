@@ -13,6 +13,7 @@ pub(super) fn profile_presets() -> Vec<Profile> {
         presets::openai(),
         presets::elevenlabs(),
         presets::deepgram(),
+        presets::gemini(),
         presets::local(),
         presets::custom("custom", "", "", ""),
     ]

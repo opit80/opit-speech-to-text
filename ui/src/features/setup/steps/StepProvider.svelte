@@ -23,21 +23,23 @@
   }
   let { onnext, canNext = $bindable(false), form, onsavingchange }: Props = $props();
 
-  type Choice = "groq" | "openai" | "elevenlabs" | "deepgram" | "local" | "custom";
+  type Choice = "groq" | "openai" | "elevenlabs" | "deepgram" | "gemini" | "local" | "custom";
   type FieldProblem = "name" | "base_url" | "model";
 
-  const PRESET_IDS: string[] = ["groq", "openai", "elevenlabs", "deepgram", "local"];
-  const KEY_URLS: Record<"groq" | "openai" | "elevenlabs" | "deepgram", string> = {
+  const PRESET_IDS: string[] = ["groq", "openai", "elevenlabs", "deepgram", "gemini", "local"];
+  const KEY_URLS: Record<"groq" | "openai" | "elevenlabs" | "deepgram" | "gemini", string> = {
     groq: "https://console.groq.com/keys",
     openai: "https://platform.openai.com/api-keys",
     elevenlabs: "https://elevenlabs.io/app/settings/api-keys",
     deepgram: "https://console.deepgram.com",
+    gemini: "https://aistudio.google.com/apikey",
   };
   const CHOICES: { value: Choice; title: MessageKey }[] = [
     { value: "elevenlabs", title: "profiles.preset.elevenlabs" },
     { value: "groq", title: "profiles.preset.groq" },
     { value: "openai", title: "profiles.preset.openai" },
     { value: "deepgram", title: "profiles.preset.deepgram" },
+    { value: "gemini", title: "profiles.preset.gemini" },
     { value: "local", title: "profiles.preset.local" },
     { value: "custom", title: "profiles.preset.custom" },
   ];
@@ -61,6 +63,7 @@
     if (editingCustom) return "custom";
     if (startProfile?.id === "elevenlabs") return "elevenlabs";
     if (startProfile?.id === "deepgram") return "deepgram";
+    if (startProfile?.id === "gemini") return "gemini";
     if (startProfile?.id === "openai") return "openai";
     return "elevenlabs";
   }

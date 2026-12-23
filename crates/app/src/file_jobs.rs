@@ -283,6 +283,9 @@ fn client(core: &AppCore, mut profile: Profile, options: &FileOptions) -> Result
         ProviderKind::Deepgram => opit_core::provider::deepgram::Deepgram::new(profile, key)
             .map(ProviderClient::Deepgram)
             .map_err(CommandError::from),
+        ProviderKind::Gemini => opit_core::provider::gemini::Gemini::new(profile, key)
+            .map(ProviderClient::Gemini)
+            .map_err(CommandError::from),
     }?;
     Ok(crate::providers::AppProvider::Cloud(client))
 }

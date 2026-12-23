@@ -7,6 +7,7 @@ export const PROVIDER_KEYS: Record<ProviderKind, MessageKey> = {
   elevenlabs: "profiles.provider.elevenlabs",
   local_whisper: "profiles.preset.local",
   deepgram: "profiles.provider.deepgram",
+  gemini: "profiles.provider.gemini",
 };
 
 /** Providers that can show live text while recording (mirrors `streaming_supported`, for unsaved drafts). */

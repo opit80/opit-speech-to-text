@@ -53,7 +53,7 @@ pub(super) fn status(code: u16, headers: &reqwest::header::HeaderMap) -> Result<
     }
 }
 
-fn send_error(error: reqwest::Error) -> ProviderError {
+pub(super) fn send_error(error: reqwest::Error) -> ProviderError {
     if error.is_timeout() { ProviderError::Timeout } else { ProviderError::Network("HTTP request failed".into()) }
 }
 

@@ -1,11 +1,11 @@
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use super::prompts::effective_style;
 use super::response::{TranscriptFrame, editing_limit, strip_transcript_answer};
-use super::{CleanupConfig, CleanupError, CleanupPrompt, catalog, guard, strip_answer_with_limit, styles};
+use super::{CleanupConfig, CleanupError, CleanupPrompt, catalog, fidelity, guard, strip_answer_with_limit, styles};
 
 /// Conversation buffers deliberately do not implement Debug.
 #[derive(Clone, Serialize)]
@@ -20,6 +20,8 @@ pub struct CleanupClient {
     config: CleanupConfig,
     key: Option<String>,
     loopback_http: bool,
+    /// Ask for no thinking although the user set no effort; cleared when the service refuses it.
+    skip_thinking: AtomicBool,
 }
 
 /// Per-operation metadata; never contains request or response material.
@@ -106,7 +108,8 @@ impl CleanupClient {
             return Err(CleanupError::MissingKey);
         }
         let client = Self::http_client(loopback_http)?;
-        Ok(Self { client, config, key, loopback_http })
+        let skip_thinking = AtomicBool::new(catalog::can_skip_thinking(&config.base_url, &config.model));
+        Ok(Self { client, config, key, loopback_http, skip_thinking })
     }
 
     fn http_client(loopback_http: bool) -> Result<reqwest::Client, CleanupError> {
@@ -186,6 +189,14 @@ impl CleanupClient {
         self.config.reasoning_effort.as_deref().map(str::trim).filter(|s| !s.is_empty())
     }
 
+    /// Thinking makes models reword more, which is the opposite of what Clean is for.
+    fn skips_thinking(&self) -> bool {
+        self.config.active_style_id == "clean"
+            && !self.custom_instructions()
+            && self.reasoning_effort().is_none()
+            && self.skip_thinking.load(Ordering::Relaxed)
+    }
+
     pub async fn clean_with_stats(
         &self,
         text: &str,
@@ -195,12 +206,30 @@ impl CleanupClient {
         let frame = TranscriptFrame::for_input(text);
         let user = format!("{}\n{text}\n{}", frame.opening, frame.closing);
         // Budget by UTF-8 bytes to retain extra headroom for Turkish and other non-ASCII text.
-        let answer = self.edit(&user, &system.framed(&frame), self.output_budget(text.len()), stats).await?;
+        let system_text = system.framed(&frame);
+        let budget = self.output_budget(text.len());
+        let answer = if self.skips_thinking() {
+            match self.edit(&user, &system_text, budget, Some("none"), stats).await {
+                // A refused request produced nothing, so asking again without the setting is safe.
+                Err(CleanupError::Rejected) => {
+                    let answer = self.edit(&user, &system_text, budget, None, stats).await?;
+                    self.skip_thinking.store(false, Ordering::Relaxed);
+                    answer
+                }
+                result => result?,
+            }
+        } else {
+            self.edit(&user, &system_text, budget, self.reasoning_effort(), stats).await?
+        };
         let answer = strip_transcript_answer(&answer, text, self.output_limit(text.chars().count()), &frame)
             .map_err(|_| stats.reject(guard::Rejection::Framing))?;
         if !self.custom_instructions() {
             let prompt_style = self.config.active_style_id == "prompt";
             guard::check(text, &answer, prompt_style).map_err(|reason| stats.reject(reason))?;
+            // Clean only repairs recognition; the other styles are meant to reword.
+            if self.config.active_style_id == "clean" {
+                return Ok(fidelity::restore(text, &answer, system.language()));
+            }
         }
         Ok(answer)
     }
@@ -208,7 +237,7 @@ impl CleanupClient {
     /// File jobs retain their marker-aware prompt, bare input and editing-only limits.
     pub(crate) async fn clean_subtitles(&self, text: &str, system: &str) -> Result<String, CleanupError> {
         let max_tokens = with_headroom(text.len().saturating_mul(2).saturating_add(128).max(2048), self.may_reason());
-        let answer = self.edit(text, system, max_tokens, &CleanupStats::default()).await?;
+        let answer = self.edit(text, system, max_tokens, self.reasoning_effort(), &CleanupStats::default()).await?;
         strip_answer_with_limit(&answer, editing_limit(text.chars().count()))
     }
 
@@ -217,13 +246,14 @@ impl CleanupClient {
         text: &str,
         system: &str,
         max_tokens: usize,
+        effort: Option<&str>,
         stats: &CleanupStats,
     ) -> Result<String, CleanupError> {
         let mut body = serde_json::json!({
             "model": self.config.model, "temperature": 0,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
         });
-        if let Some(effort) = self.reasoning_effort() {
+        if let Some(effort) = effort {
             body["reasoning_effort"] = effort.into();
         }
         self.send_chat(body, max_tokens, stats).await
@@ -383,6 +413,56 @@ async fn inspect_rejection(mut response: reqwest::Response, request_deadline: to
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::RuleSet;
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    /// The efforts sent by two dictations to a service that may refuse the setting.
+    async fn efforts_sent(style: &str, set: Option<&str>, refuses: bool) -> Vec<Option<String>> {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(move |request: &Request| {
+                let body: serde_json::Value = request.body_json().unwrap();
+                if refuses && body.get("reasoning_effort").is_some() {
+                    return ResponseTemplate::new(400);
+                }
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"choices": [{"message": {"content": "Atlas ayarlarını aç."}}]}))
+            })
+            .mount(&server)
+            .await;
+        let config = CleanupConfig {
+            base_url: server.uri(),
+            api_key_ref: None,
+            active_style_id: style.into(),
+            reasoning_effort: set.map(Into::into),
+            ..Default::default()
+        };
+        let system = crate::cleanup::system_prompt(&config, "tr", &RuleSet::empty(), "");
+        let client = CleanupClient::new(config, None).unwrap();
+        assert!(!client.skip_thinking.load(Ordering::Relaxed), "unknown servers get no extra setting");
+        client.skip_thinking.store(true, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert_eq!(client.clean("atlas ayarlarını aç", &system).await.unwrap(), "Atlas ayarlarını aç.");
+        }
+        let sent = server.received_requests().await.unwrap();
+        sent.iter()
+            .map(|r| r.body_json::<serde_json::Value>().unwrap()["reasoning_effort"].as_str().map(Into::into))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn clean_asks_for_no_thinking_unless_an_effort_is_set() {
+        let none = || Some("none".to_string());
+        assert_eq!(efforts_sent("clean", None, false).await, [none(), none()]);
+        assert_eq!(efforts_sent("clean", Some("low"), false).await, [Some("low".into()), Some("low".into())]);
+        assert_eq!(efforts_sent("formal", None, false).await, [None, None]);
+    }
+
+    #[tokio::test]
+    async fn a_service_that_refuses_the_setting_is_asked_without_it_from_then_on() {
+        assert_eq!(efforts_sent("clean", None, true).await, [Some("none".into()), None, None]);
+    }
 
     #[test]
     fn thinking_gets_its_own_tokens_even_without_an_effort_setting() {

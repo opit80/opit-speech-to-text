@@ -8,6 +8,7 @@ use crate::rules::RuleSet;
 
 mod catalog;
 mod config;
+mod fidelity;
 mod guard;
 mod prompts;
 mod response;

@@ -1,10 +1,20 @@
 # AI cleanup in Opit Speech to Text
 
 AI cleanup is optional and off by default. It edits a transcript after the local
-hallucination filter and deterministic rules. It removes meaningless fillers,
-restarts and repetition, restores punctuation, and cautiously repairs obvious
-recognition mistakes without translating or summarizing. Review important names,
-numbers and facts: a model can still make mistakes.
+hallucination filter and deterministic rules, without translating or summarizing.
+Review important names, numbers and facts: a model can still make mistakes.
+
+The **Clean** style restores what you said: it fixes misheard words, punctuation,
+hesitation sounds and stutters, and keeps every other word in its place. The app checks
+the answer and undoes edits that do not sound like the dictated words, as well as words
+the model dropped, added or moved. The check does not run once you edit that style's
+prompt. Formal, Casual and AI prompt may reword.
+
+When **Reasoning effort** is empty, Clean asks for no thinking (`none`) from models that
+are known to allow it, and repeats the request without it if the service refuses. In our
+Turkish dictation tests, thinking was slower and changed more of the speaker's own words.
+A value you set is always sent. For a model outside the list, set `none` yourself where
+the service accepts it.
 
 ## Set up
 
