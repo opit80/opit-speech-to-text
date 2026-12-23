@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{CleanupConfig, EN_PROMPT, TR_PROMPT};
+use super::CleanupConfig;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -91,7 +91,7 @@ pub fn builtin_prompt(id: &str, language: &str) -> String {
         // A self-contained editing contract permits conditional structure without conflicting base restrictions.
         return instruction.into();
     }
-    format!("{}\n\n{instruction}", if is_turkish(language) { TR_PROMPT } else { EN_PROMPT })
+    format!("{}\n\n{instruction}", super::prompts::rewrite_prompt(language))
 }
 
 pub fn defaults() -> Vec<StyleDefaults> {
@@ -207,18 +207,16 @@ mod tests {
     }
 
     #[test]
-    fn builtins_have_both_languages_and_clean_is_unchanged() {
-        assert_eq!(builtin_prompt("clean", "en"), EN_PROMPT);
-        assert_eq!(builtin_prompt("clean", "tr-TR"), TR_PROMPT);
+    fn builtins_have_both_languages_and_only_clean_forbids_rewording() {
+        assert_eq!(builtin_prompt("clean", "en"), super::super::EN_PROMPT);
+        assert_eq!(builtin_prompt("clean", "tr-TR"), super::super::TR_PROMPT);
         for style in defaults() {
             for lang in ["en", "tr"] {
                 assert!(!style.names[lang].is_empty());
                 assert_eq!(style.prompts[lang].is_empty(), style.id == "raw");
-                if style.id == "prompt" {
-                    assert!(!style.prompts[lang].contains(super::super::default_prompt(lang)));
-                } else if style.id != "raw" {
-                    assert!(style.prompts[lang].contains(super::super::default_prompt(lang)));
-                }
+                let has = |prompt: &str| style.prompts[lang].contains(prompt);
+                assert_eq!(has(super::super::default_prompt(lang)), style.id == "clean");
+                assert_eq!(has(super::super::prompts::rewrite_prompt(lang)), ["formal", "casual"].contains(&style.id));
             }
         }
         let config = CleanupConfig::default();

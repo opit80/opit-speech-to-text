@@ -161,7 +161,7 @@ export const tr: Record<MessageKey, string> = {
   "cleanup.preset": "Düzenleme hizmeti",
   "cleanup.timeout": "Zaman aşımı (saniye)",
   "cleanup.reasoning": "Akıl yürütme düzeyi (isteğe bağlı)",
-  "cleanup.reasoning_hint": "Göndermemek için boş bırakın. Hız için modelinizin kabul ettiği en düşük değeri, örneğin none kullanın.",
+  "cleanup.reasoning_hint": "Hizmetin varsayılanı için boş bırakın; bu durumda Düzenli stili, modelin izin verdiği biliniyorsa düşünmeyi kapatır. Buraya yazılan değer her zaman gönderilir.",
   "cleanup.restore": "Varsayılan istemi geri yükle",
   "cleanup.invalid": "Kimlik bilgisi veya sorgu parametresi içermeyen bir HTTP(S) temel adresi, model ve 1 ile 120 arasında tam sayı olarak zaman aşımı girin.",
   "cleanup.before": "Önce",

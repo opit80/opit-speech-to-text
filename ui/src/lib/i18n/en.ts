@@ -159,7 +159,7 @@ export const en = {
   "cleanup.preset": "Cleanup service",
   "cleanup.timeout": "Timeout (seconds)",
   "cleanup.reasoning": "Reasoning effort (optional)",
-  "cleanup.reasoning_hint": "Leave empty to omit. For speed, use the lowest value your model accepts, such as none.",
+  "cleanup.reasoning_hint": "Leave empty to use the service's default; the Clean style then turns thinking off if the model is known to allow it. A value here is always sent.",
   "cleanup.restore": "Restore default prompt",
   "cleanup.invalid": "Enter an HTTP(S) base URL without credentials or query parameters, a model, and a whole-number timeout from 1 to 120 seconds.",
   "cleanup.before": "Before",

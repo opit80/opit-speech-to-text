@@ -2758,7 +2758,7 @@ async fn ask_request_cleanup_is_separate_from_dictation_cleanup_and_keeps_origin
     Mock::given(method("POST"))
         .and(body_partial_json(serde_json::json!({"model":"cleanup-test"})))
         .respond_with(ResponseTemplate::new(200).set_body_json(
-            serde_json::json!({"choices":[{"message":{"content":"cleaned request"},"finish_reason":"stop"}]}),
+            serde_json::json!({"choices":[{"message":{"content":"Original spoken request."},"finish_reason":"stop"}]}),
         ))
         .mount(&server)
         .await;
@@ -2799,7 +2799,7 @@ async fn ask_request_cleanup_is_separate_from_dictation_cleanup_and_keeps_origin
         .iter()
         .find(|r| r.body_json::<serde_json::Value>().ok().is_some_and(|v| v["model"] == "ask-test"))
         .unwrap();
-    assert_eq!(request.body_json::<serde_json::Value>().unwrap()["messages"][1]["content"], "cleaned request");
+    assert_eq!(request.body_json::<serde_json::Value>().unwrap()["messages"][1]["content"], "Original spoken request.");
     h.send(Msg::Shutdown);
 }
 
