@@ -107,6 +107,9 @@
           </a>
         {/each}
       </div>
+      {#if app.info}
+        <p class="version muted" title={t("settings.version", { version: app.info.version })}>v{app.info.version}</p>
+      {/if}
     </nav>
     <main bind:this={page}>
       {#if app.notices.length || app.hotkey.pending || app.hotkey.error || app.hotkey.paused || resumeError || updateVersion || installing}
@@ -177,6 +180,7 @@
   a[aria-current="page"] { font-weight: 600; background: transparent; }
   .marker::before { content: ""; position: absolute; left: 0; top: calc(50% - 10px); width: 3px; height: 20px; background: var(--accent); border-radius: var(--radius-sm); }
   a[href="#/settings"] { margin-top: auto; }
+  .version { margin: 0; padding: var(--space-1) var(--space-3) 0; font-size: var(--text-sm); }
   /* Positioned, so visually hidden labels far down a page never give the window a second scrollbar. */
   main { position: relative; padding: var(--space-5); overflow-y: auto; min-width: 0; }
   /* Pages only animate in: the previous one is gone at once, so two are never stacked. */
@@ -190,6 +194,7 @@
     .links { --link-height: 40px; --link-gap: var(--space-2); }
     nav a { justify-content: center; padding: 0; }
     .nav-label, .brand { display: none; }
+    .version { padding: 0; text-align: center; }
     main { padding: var(--space-4); }
   }
 </style>
