@@ -18,7 +18,7 @@
   <a href="https://github.com/opit80/opit-speech-to-text/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/using-the-app.md">User guide</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="docs/releases/0.5.0.md">What's new in 0.5.0</a>
+  <a href="docs/releases/0.5.1.md">What's new in 0.5.1</a>
 </p>
 
 <p align="center">

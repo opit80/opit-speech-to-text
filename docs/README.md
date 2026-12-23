@@ -52,6 +52,7 @@ pending clean-Windows installation, restart and hardware checks. They are not cu
 - [Linux status](development/linux-status.md)
 - [Contribution and verification instructions](../CONTRIBUTING.md)
 - [Agent working rules and current layout](../AGENTS.md)
+- [0.5.1 release notes](releases/0.5.1.md)
 - [0.5.0 release notes](releases/0.5.0.md)
 - [0.2.0 release notes](releases/0.2.0.md)
 - [0.1.3 release notes](releases/0.1.3.md)

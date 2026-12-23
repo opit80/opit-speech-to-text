@@ -172,7 +172,7 @@ mockIPC(async (command, payload) => {
         fileState = { ...fileState, revision: fileState.revision + 1, phase: "idle", progress: null, result: null, unsaved: false };
       await emit("file-progress", fileEvent());
       return structuredClone(fileState);
-    case "app_info": return { version: "0.5.0", data_dir: "", log_dir: "", system_locale: "tr-TR", debug_build: true };
+    case "app_info": return { version: "0.5.1", data_dir: "", log_dir: "", system_locale: "tr-TR", debug_build: true };
     case "platform_capabilities": return { platform: "windows", local_models: true, per_app_rules: true, overlay: true, media_duck: true, updates: true, tray: true, shortcut_release: true, shortcut_capture: true, shortcut_backend: "windows" };
     case "get_config": return structuredClone(config);
     case "get_status": return structuredClone(status);
