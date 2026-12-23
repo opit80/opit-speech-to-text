@@ -21,7 +21,8 @@ enter errors, and redirects are refused so keys and audio stay at the configured
 **Test connection** and warm-up only perform `GET /models/<model>`; they never upload audio.
 
 Limits: no live text, speaker labels or timestamps, so SRT export is unavailable with this service.
-On Google's free plan, submitted data may be used to improve Google products; see
+Google's free plan limits the requests per day, and submitted data may be used to improve Google
+products; set a fallback service for the day the limit is reached. See
 [pricing](https://ai.google.dev/gemini-api/docs/pricing).
 
 API contract: [Transcription](https://ai.google.dev/gemini-api/docs/transcription).
