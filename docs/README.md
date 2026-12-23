@@ -21,6 +21,7 @@ The dev-only whole-app preview starts at Home (`ui/app-preview.html`).
 - [Cleanup styles: backend and UI contract](reference/cleanup-styles.md)
 - [Recording queue and pause in Opit Speech to Text](reference/dictation-upgrades.md)
 - [ElevenLabs Scribe v2 in Opit Speech to Text](reference/elevenlabs-scribe.md)
+- [Gemini Transcribe in Opit Speech to Text](reference/gemini-transcribe.md)
 - [Learning dictionary: backend and UI contract](reference/learning-dictionary.md)
 - [Live text while speaking](reference/live-text.md)
 - [Media during microphone recording](reference/media-control.md)

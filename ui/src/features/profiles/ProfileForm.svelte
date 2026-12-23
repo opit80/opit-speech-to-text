@@ -95,8 +95,9 @@
   const scribe = $derived(draft.provider === "elevenlabs");
   const local = $derived(draft.provider === "local_whisper");
   const deepgram = $derived(draft.provider === "deepgram");
+  const gemini = $derived(draft.provider === "gemini");
   /** Native adapters ignore prompt context and the response format. */
-  const native = $derived(scribe || deepgram);
+  const native = $derived(scribe || deepgram || gemini);
   const insecure = $derived(draft.base_url.trim().toLowerCase().startsWith("http://"));
   const live = $derived(app.config?.profiles.find((p) => p.id === original.id) ?? null);
   const changedElsewhere = $derived(!isNew && !saveBusy && live !== null && canonical(live) !== canonical(original));
@@ -316,7 +317,7 @@
           options={[{ value: "verbose_json", label: "verbose_json" }, { value: "json", label: "json" }]}
           bind:value={() => draft.response_format, (value) => { draft.response_format = value === "verbose_json" ? "verbose_json" : "json"; }} />
       </div>
-      <Field label={t("profiles.provider")} info={scribe ? t("profiles.scribe_hint") : deepgram ? t("profiles.deepgram_hint") : undefined}>
+      <Field label={t("profiles.provider")} info={scribe ? t("profiles.scribe_hint") : deepgram ? t("profiles.deepgram_hint") : gemini ? t("profiles.gemini_hint") : undefined}>
         {#snippet children(id, describedBy)}
           <input {id} type="text" readonly aria-describedby={describedBy} value={t(PROVIDER_KEYS[draft.provider])} />
         {/snippet}
@@ -325,7 +326,7 @@
       <Switch label={t("profiles.apply_rules")} bind:checked={draft.apply_rules} />
       {#if !native}<Switch label={t("profiles.send_prompt")} bind:checked={draft.send_prompt} />{/if}
       {#if !local}
-        <Switch label={t("profiles.send_keywords")} info={t(scribe ? "profiles.scribe_keywords_hint" : deepgram ? "profiles.deepgram_keywords_hint" : "profiles.send_keywords_hint")} bind:checked={draft.send_keywords} />
+        <Switch label={t("profiles.send_keywords")} info={t(scribe ? "profiles.scribe_keywords_hint" : deepgram ? "profiles.deepgram_keywords_hint" : gemini ? "profiles.gemini_keywords_hint" : "profiles.send_keywords_hint")} bind:checked={draft.send_keywords} />
         <Switch label={t("profiles.needs_key")} bind:checked={() => needsKey, setNeedsKey} />
       {/if}
       {#if !isNew}

@@ -14,6 +14,8 @@ const params = new URLSearchParams(location.search);
 const localPreset: Profile = { provider:"local_whisper",id:"local",name:"Local (offline)",base_url:"http://127.0.0.1:1",model:"ggml-large-v3-turbo-q5_0.bin",api_key_ref:null,language:"tr",audio_format:"wav",response_format:"verbose_json",send_prompt:true,send_keywords:false,apply_rules:true,apply_cleanup:false,fallback_profile_id:null };
 // Mirrors the Rust Deepgram Nova-3 preset (docs/reference/live-text.md).
 const deepgramPreset: Profile = { provider:"deepgram",id:"deepgram",name:"Deepgram",base_url:"https://api.deepgram.com/v1",model:"nova-3",api_key_ref:"deepgram",language:"tr",audio_format:"wav",response_format:"json",send_prompt:false,send_keywords:false,apply_rules:true,apply_cleanup:true,fallback_profile_id:null };
+// Mirrors the Rust Gemini Transcribe preset (docs/reference/gemini-transcribe.md).
+const geminiPreset: Profile = { ...deepgramPreset, provider: "gemini", id: "gemini", name: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-transcribe-1", api_key_ref: "gemini", send_keywords: true };
 const groqPreset: Profile = { provider: "openai_compatible", id: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3", api_key_ref: "groq", language: "tr", audio_format: "flac", response_format: "verbose_json", send_prompt: true, send_keywords: false, apply_rules: true, apply_cleanup: true, fallback_profile_id: null };
 // Names of keys "stored" in this preview; `keys=true` starts with working services.
 const storedKeys = new Set(params.get("keys") === "true" ? ["groq", "cleanup", "cleanup-openai", "cleanup-groq"] : []);
@@ -302,7 +304,7 @@ mockIPC(async (command, payload) => {
       return [];
     case "profile_presets": return [groqPreset, { ...groqPreset, id: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1", model: "gpt-transcribe", api_key_ref: "openai" },
       { ...deepgramPreset, provider: "elevenlabs", id: "elevenlabs", name: "ElevenLabs Scribe v2", base_url: "https://api.elevenlabs.io/v1", model: "scribe_v2", api_key_ref: "elevenlabs" },
-      deepgramPreset, localPreset, { ...groqPreset, id: "custom", name: "Custom", base_url: "", model: "", api_key_ref: "custom" }];
+      deepgramPreset, geminiPreset, localPreset, { ...groqPreset, id: "custom", name: "Custom", base_url: "", model: "", api_key_ref: "custom" }];
     case "streaming_supported": {
       const profile = config.profiles.find((p) => p.id === (payload as {profileId:string}).profileId);
       if (!profile) throw {code:"invalid_input",message:"unknown profile",kind:null};

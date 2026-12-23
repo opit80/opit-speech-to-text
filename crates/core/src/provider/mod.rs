@@ -4,6 +4,7 @@ use crate::audio::encode::EncodedAudio;
 
 pub mod deepgram;
 pub mod elevenlabs;
+pub mod gemini;
 pub mod language;
 pub mod local;
 pub mod openai;
@@ -18,6 +19,7 @@ pub enum ProviderClient {
     OpenaiCompatible(OpenAiCompatible),
     Elevenlabs(elevenlabs::ElevenLabs),
     Deepgram(deepgram::Deepgram),
+    Gemini(gemini::Gemini),
     LocalWhisper(local::LocalWhisper),
 }
 
@@ -27,6 +29,7 @@ impl ProviderClient {
             ProviderKind::OpenaiCompatible => OpenAiCompatible::new(profile, api_key).map(Self::OpenaiCompatible),
             ProviderKind::Elevenlabs => elevenlabs::ElevenLabs::new(profile, api_key).map(Self::Elevenlabs),
             ProviderKind::Deepgram => deepgram::Deepgram::new(profile, api_key).map(Self::Deepgram),
+            ProviderKind::Gemini => gemini::Gemini::new(profile, api_key).map(Self::Gemini),
             ProviderKind::LocalWhisper => local::LocalWhisper::new(profile).map(Self::LocalWhisper),
         }
     }
@@ -36,6 +39,7 @@ impl ProviderClient {
             Self::OpenaiCompatible(client) => client.test_connection().await,
             Self::Elevenlabs(client) => client.test_connection().await,
             Self::Deepgram(client) => client.test_connection().await,
+            Self::Gemini(client) => client.test_connection().await,
             Self::LocalWhisper(client) => client.test_connection().await,
         }
     }
@@ -45,6 +49,7 @@ impl ProviderClient {
             Self::OpenaiCompatible(client) => client.warm_up().await,
             Self::Elevenlabs(client) => client.warm_up().await,
             Self::Deepgram(_) => {}
+            Self::Gemini(client) => client.warm_up().await,
             Self::LocalWhisper(_) => {}
         }
     }
@@ -56,6 +61,7 @@ impl Transcriber for ProviderClient {
             Self::OpenaiCompatible(client) => client.profile(),
             Self::Elevenlabs(client) => client.profile(),
             Self::Deepgram(client) => client.profile(),
+            Self::Gemini(client) => client.profile(),
             Self::LocalWhisper(client) => client.profile(),
         }
     }
@@ -65,6 +71,7 @@ impl Transcriber for ProviderClient {
             Self::OpenaiCompatible(client) => client.transcribe(request).await,
             Self::Elevenlabs(client) => client.transcribe(request).await,
             Self::Deepgram(client) => client.transcribe(request).await,
+            Self::Gemini(client) => client.transcribe(request).await,
             Self::LocalWhisper(client) => client.transcribe(request).await,
         }
     }

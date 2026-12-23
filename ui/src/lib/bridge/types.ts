@@ -35,7 +35,7 @@ export interface RecordingProgress {
 
 export type AudioFormat = "flac" | "wav";
 export type ResponseFormat = "verbose_json" | "json";
-export type ProviderKind = "openai_compatible" | "elevenlabs" | "local_whisper" | "deepgram";
+export type ProviderKind = "openai_compatible" | "elevenlabs" | "local_whisper" | "deepgram" | "gemini";
 export type KeyOwner = { kind: "profile"; id: string } | { kind: "ask" } | { kind: "cleanup" };
 
 export interface LocalConfig {
